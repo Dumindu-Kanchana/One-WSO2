@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
+import { HttpError } from "@api/http";
 import type { SmartSearchResponse } from "@features/sales/smartSearch/api/smartSearchTypes";
 import type { CallTrackers, TrackerMention } from "../types";
 
@@ -636,6 +637,41 @@ describe("CallTrackersTab", () => {
       renderTab();
       expect(screen.getByText("Kong deck")).toBeInTheDocument();
       expect(screen.queryByText(/not available right now/)).not.toBeInTheDocument();
+    });
+
+    it("keeps a keyword's rows when a refetch failed, and does not list it as not searched", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new Error("refetch failed") });
+      searchBy.set("Kong Gateway", { data: doc("2", "Gateway guide") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.getByText("Gateway guide")).toBeInTheDocument();
+      expect(screen.queryByText(/Couldn't search/)).not.toBeInTheDocument();
+    });
+
+    it("says nothing was found, not that search is unavailable, when the only answer is cached and empty", () => {
+      searchBy.set("Kong", { data: { answer: null, sources: [], contents: [] }, error: new Error("refetch failed") });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.queryByText(/not available right now/)).not.toBeInTheDocument();
+      const text = screen.getByText(/Nothing found for/).textContent ?? "";
+      expect(text).toContain("Nothing found for “Kong” in");
+      expect(text).toContain("Couldn't search “Kong Gateway”.");
+    });
+
+    it("shows none of a keyword's cached rows once Flight Deck refused it, and names it as not searched", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new HttpError("https://x.example/s", 403, "") });
+      searchBy.set("Kong Gateway", { data: doc("2", "Gateway guide") });
+      renderTab();
+      expect(screen.queryByText("Kong deck")).not.toBeInTheDocument();
+      expect(screen.getByText("Gateway guide")).toBeInTheDocument();
+      expect(screen.getByText(/Couldn't search “Kong”/)).toBeInTheDocument();
+    });
+
+    it("keeps a keyword's cached rows after a server error", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new HttpError("https://x.example/s", 503, "") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.queryByText(/Couldn't search/)).not.toBeInTheDocument();
     });
 
     it("uses one search for keywords that differ only in case or spacing, keeping the first spelling", () => {

@@ -37,6 +37,7 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { ExternalLinkIcon, EyeIcon, FileTextIcon, PlayIcon, XIcon } from "@wso2/oxygen-ui-icons-react";
+import { HttpError } from "@api/http";
 import { describeError } from "@features/sales/util/salesError";
 import { TRACKERS_PATH } from "@features/sales/util/salesPaths";
 import { formatOffset } from "@features/sales/api/salesTypes";
@@ -59,6 +60,16 @@ const MAX_MATERIAL_KEYWORDS = 4;
 
 /** The rows shown under "From Flight Deck". */
 const MATERIAL_LIMIT = 4;
+
+/**
+ * The answer of one keyword's search that may be shown. A failed refetch keeps the earlier answer, which is
+ * still good for a passing failure (network, server error, rate limit), but not once Flight Deck has refused
+ * the user (401 or 403): then nothing of it is shown, as the Library shows no results either.
+ */
+function usableData<T>(search: { data?: T; error: unknown }): T | undefined {
+  const refused = search.error instanceof HttpError && (search.error.status === 401 || search.error.status === 403);
+  return refused ? undefined : search.data;
+}
 
 /** Chip groups on the tab, in this order; a type with no tracker in the call is not shown. */
 const TYPE_GROUPS: readonly { type: TrackerType; label: string }[] = [
@@ -413,17 +424,17 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
   const [previewing, setPreviewing] = useState<RelatedMaterial | null>(null);
   const reportOpened = useTrackerOpened();
   const materials = mergeMaterials(
-    searches.map((search, i) => topMaterials(search.data, keywords[i], MATERIAL_LIMIT)),
+    searches.map((search, i) => topMaterials(usableData(search), keywords[i], MATERIAL_LIMIT)),
     MATERIAL_LIMIT,
   );
   const named = keywords.join(", ");
   // Rows already found are shown while another keyword is still being searched.
   const isLoading = materials.length === 0 && searches.some((s) => s.isLoading);
   // A failure only counts when no search answered.
-  const failed = materials.length === 0 && searches.every((s) => s.error);
+  const failed = materials.length === 0 && searches.every((s) => s.error && !usableData(s));
   // A keyword whose search failed was not looked up, so it is not reported as having nothing.
-  const unsearched = keywords.filter((_, i) => searches[i].error);
-  const answered = keywords.filter((_, i) => !searches[i].error);
+  const unsearched = keywords.filter((_, i) => searches[i].error && !usableData(searches[i]));
+  const answered = keywords.filter((_, i) => !(searches[i].error && !usableData(searches[i])));
   const quoted = (list: readonly string[]) => list.map((k) => `“${k}”`).join(", ");
 
   const preview = (material: RelatedMaterial) => {
