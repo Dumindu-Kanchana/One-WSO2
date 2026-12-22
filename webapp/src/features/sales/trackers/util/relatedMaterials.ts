@@ -83,3 +83,24 @@ export function topMaterials(
   }
   return out;
 }
+
+/**
+ * One list from several, for a tracker with several keywords: the best row of each list in turn (rank 1 of
+ * every list, then rank 2 of every list, and so on), a document already taken by an earlier list left out
+ * wherever it comes up again, up to `limit` rows. The lists are in the order the keywords were searched.
+ */
+export function mergeMaterials(lists: readonly (readonly RelatedMaterial[])[], limit = 4): RelatedMaterial[] {
+  const seen = new Set<string>();
+  const out: RelatedMaterial[] = [];
+  const longest = Math.max(0, ...lists.map((l) => l.length));
+  for (let rank = 0; rank < longest; rank++) {
+    for (const list of lists) {
+      const row = list[rank];
+      if (!row || seen.has(row.group.key)) continue;
+      seen.add(row.group.key);
+      out.push(row);
+      if (out.length === limit) return out;
+    }
+  }
+  return out;
+}

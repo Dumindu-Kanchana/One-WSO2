@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
+import { HttpError } from "@api/http";
 import type { SmartSearchResponse } from "@features/sales/smartSearch/api/smartSearchTypes";
 import type { CallTrackers, TrackerMention } from "../types";
 
@@ -34,11 +35,13 @@ vi.mock("@config/apiConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@config/apiConfig")>()),
   isSmartSearchBackendConfigured: () => backend.connected,
 }));
+// Per keyword answers, for a test that wants the searches to differ; a keyword not listed gets `search`.
+const searchBy = new Map<string, { data?: SmartSearchResponse; isLoading?: boolean; error?: unknown }>();
 vi.mock("@features/sales/smartSearch/api/useSmartSearch", () => ({
-  useSmartSearchSources: (keyword: string) => {
-    asked.push(keyword);
-    // A fresh object each call, as a query hook returns one when its data changes.
-    return { ...search };
+  useSmartSearchSourcesFor: (keywords: string[]) => {
+    asked.push(...keywords);
+    // Fresh objects each call, as a query hook returns them when its data changes.
+    return keywords.map((k) => ({ ...search, ...searchBy.get(k) }));
   },
 }));
 
@@ -143,6 +146,7 @@ beforeEach(() => {
   search.error = null;
   backend.connected = true;
   asked.length = 0;
+  searchBy.clear();
   opened.mockClear();
 });
 
@@ -237,7 +241,7 @@ describe("CallTrackersTab", () => {
     rerender(ui({ ...kong, trackers: [...kong.trackers] }));
     expect(screen.getByRole("region", { name: "Kong tracker" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Pricing tracker" })).not.toBeInTheDocument();
-    expect(asked.at(-1)).toBe("Kong");
+    expect(asked.slice(-2)).toEqual(["Kong", "Kong Gateway"]);
   });
 
   it("plays the recording from the mention's moment", async () => {
@@ -287,10 +291,10 @@ describe("CallTrackersTab", () => {
 
   it("narrows to who said it", async () => {
     renderTab();
-    await userEvent.click(screen.getByRole("button", { name: "Choreo Labs" }));
+    await userEvent.click(screen.getByRole("button", { name: "Choreo Labs 1" }));
     expect(screen.getByText(/again, yes/)).toBeInTheDocument();
     expect(screen.queryByText(/looking at/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Everyone" }));
+    await userEvent.click(screen.getByRole("button", { name: "Everyone 3" }));
     expect(screen.getByText(/looking at/)).toBeInTheDocument();
   });
 
@@ -313,16 +317,17 @@ describe("CallTrackersTab", () => {
     expect(onRetry).toHaveBeenCalled();
   });
 
-  it("lists the materials found for the tracker's first keyword, to preview or open", () => {
+  it("lists the materials found for the tracker's keywords, to preview or open", () => {
     search.data = driveResult;
     renderTab();
-    expect(asked.at(-1)).toBe("Kong");
+    expect(asked).toContain("Kong");
     expect(screen.getByText("Kong battlecard")).toBeInTheDocument();
     expect(screen.getByText("Battlecard")).toBeInTheDocument();
     expect(screen.getByText(/1 resource$/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open Kong battlecard in/ })).toHaveAttribute("href", "https://docs.google.com/document/d/5/edit");
     expect(screen.getByRole("button", { name: "Preview Kong battlecard" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Search .* for “Kong”/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "“Kong”" })).toHaveAttribute("href", expect.stringContaining("Kong"));
+    expect(screen.getByRole("link", { name: "“Kong Gateway”" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
   });
 
@@ -473,7 +478,7 @@ describe("CallTrackersTab", () => {
   it("says when a keyword has no materials", () => {
     search.data = { answer: null, sources: [], contents: [] };
     renderTab();
-    expect(screen.getByText(/Nothing found for “Kong”/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing found for “Kong”, “Kong Gateway” in/)).toBeInTheDocument();
   });
 
   it("names the config key, and not 'nothing found', when Smart Search is not connected", () => {
@@ -487,6 +492,213 @@ describe("CallTrackersTab", () => {
     search.error = new Error("down");
     renderTab();
     expect(screen.getByText(/search is not available right now/)).toBeInTheDocument();
+  });
+
+  describe("who said it", () => {
+    const withUnknown = (): CallTrackers => ({
+      ...kong,
+      trackers: [
+        {
+          ...kong.trackers[0],
+          count: 4,
+          keywords: [
+            { keyword: "Kong", count: 3 },
+            { keyword: "Kong Gateway", count: 1 },
+          ],
+          mentions: [
+            ...kong.trackers[0].mentions,
+            {
+              transcriptName: "t",
+              line: 12,
+              speaker: "Sam",
+              authorRole: "UNKNOWN",
+              text: "Kong came up.",
+              offsetSeconds: 900,
+              keywords: ["Kong"],
+            },
+          ],
+        },
+      ],
+    });
+
+    it("offers Unknown only when the call has an unknown speaker's mention", () => {
+      renderTab();
+      expect(screen.queryByRole("button", { name: /^Unknown/ })).not.toBeInTheDocument();
+    });
+
+    it("counts each side so Everyone is their sum, and Unknown narrows to the unknown mentions", async () => {
+      renderTab({ data: withUnknown() });
+      expect(screen.getByRole("button", { name: "Everyone 4" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Prospect 2" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Choreo Labs 1" })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Unknown 1" }));
+      expect(screen.getByText(/came up/)).toBeInTheDocument();
+      expect(screen.queryByText(/looking at/)).not.toBeInTheDocument();
+    });
+
+    it("counts follow the keyword filter", async () => {
+      renderTab({ data: withUnknown() });
+      await userEvent.click(screen.getByRole("button", { name: "Kong Gateway · 1" }));
+      expect(screen.getByRole("button", { name: "Everyone 1" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Unknown 0" })).toBeInTheDocument();
+    });
+
+    it("goes back to everyone when a refresh leaves no unknown mention", async () => {
+      const data = withUnknown();
+      const ui = (d: CallTrackers) => (
+        <MemoryRouter>
+          <CallTrackersTab data={d} isLoading={false} error={null} onSeek={vi.fn()} />
+        </MemoryRouter>
+      );
+      const { rerender } = render(ui(data));
+      await userEvent.click(screen.getByRole("button", { name: "Unknown 1" }));
+      rerender(ui({ ...kong, trackers: kong.trackers.map((t) => ({ ...t })) }));
+      expect(screen.queryByRole("button", { name: /^Unknown/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Everyone 3" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByText(/looking at/)).toBeInTheDocument();
+      // Unknown mentions coming back must not bring the Unknown filter back with them.
+      rerender(ui({ ...data, trackers: data.trackers.map((t) => ({ ...t })) }));
+      expect(screen.getByRole("button", { name: "Everyone 4" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Unknown 1" })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByText(/looking at/)).toBeInTheDocument();
+    });
+  });
+
+  describe("From Flight Deck with several keywords", () => {
+    const doc = (id: string, title: string): SmartSearchResponse => ({
+      answer: null,
+      sources: [
+        kongSource({ documentId: id, title, fileExtension: "reference", driveLink: `https://vendor.example/page/${id}` }),
+      ],
+      contents: [],
+    });
+
+    it("searches every keyword and merges the rows, naming the keywords", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck") });
+      searchBy.set("Kong Gateway", { data: doc("2", "Gateway guide") });
+      renderTab();
+      expect(asked).toEqual(["Kong", "Kong Gateway"]);
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.getByText("Gateway guide")).toBeInTheDocument();
+      expect(screen.getByText(/Matched to/).textContent).toContain("Kong, Kong Gateway");
+    });
+
+    it("searches no more than four keywords", () => {
+      const names = ["a", "b", "c", "d", "e"];
+      const data: CallTrackers = {
+        meetingId: 7,
+        trackers: [{ ...kong.trackers[0], keywords: names.map((keyword) => ({ keyword, count: 1 })) }],
+      };
+      renderTab({ data });
+      expect(asked).toEqual(["a", "b", "c", "d"]);
+    });
+
+    it("searches the tracker's name when it lists no keyword", () => {
+      renderTab({ data: { meetingId: 7, trackers: [{ ...kong.trackers[0], keywords: [] }] } });
+      expect(asked).toEqual(["Kong"]);
+    });
+
+    it("shows the rows found while another keyword is still loading, and the skeleton when there are none", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck") });
+      searchBy.set("Kong Gateway", { isLoading: true });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      cleanup();
+      searchBy.set("Kong", { isLoading: true });
+      renderTab();
+      expect(screen.queryByText("Kong deck")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Nothing found/)).not.toBeInTheDocument();
+      // The skeleton rows stand in for the materials: the aside has three and no result row.
+      const aside = screen.getByRole("complementary");
+      expect(aside.querySelectorAll(".MuiSkeleton-root")).toHaveLength(3);
+    });
+
+    it("names a keyword that could not be searched instead of saying nothing was found for it", () => {
+      searchBy.set("Kong", { data: { answer: null, sources: [], contents: [] } });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      const text = screen.getByText(/Nothing found for/).textContent ?? "";
+      expect(text).toContain("Nothing found for “Kong” in");
+      expect(text).not.toContain("Nothing found for “Kong”, “Kong Gateway”");
+      expect(text).toContain("Couldn't search “Kong Gateway”.");
+    });
+
+    it("keeps the rows and notes the keyword that could not be searched", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck") });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.getByText(/Couldn't search “Kong Gateway”/)).toBeInTheDocument();
+    });
+
+    it("keeps cached rows when every search errored", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new Error("refetch failed") });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.queryByText(/not available right now/)).not.toBeInTheDocument();
+    });
+
+    it("keeps a keyword's rows when a refetch failed, and does not list it as not searched", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new Error("refetch failed") });
+      searchBy.set("Kong Gateway", { data: doc("2", "Gateway guide") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.getByText("Gateway guide")).toBeInTheDocument();
+      expect(screen.queryByText(/Couldn't search/)).not.toBeInTheDocument();
+    });
+
+    it("says nothing was found, not that search is unavailable, when the only answer is cached and empty", () => {
+      searchBy.set("Kong", { data: { answer: null, sources: [], contents: [] }, error: new Error("refetch failed") });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.queryByText(/not available right now/)).not.toBeInTheDocument();
+      const text = screen.getByText(/Nothing found for/).textContent ?? "";
+      expect(text).toContain("Nothing found for “Kong” in");
+      expect(text).toContain("Couldn't search “Kong Gateway”.");
+    });
+
+    it("shows none of a keyword's cached rows once Flight Deck refused it, and names it as not searched", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new HttpError("https://x.example/s", 403, "") });
+      searchBy.set("Kong Gateway", { data: doc("2", "Gateway guide") });
+      renderTab();
+      expect(screen.queryByText("Kong deck")).not.toBeInTheDocument();
+      expect(screen.getByText("Gateway guide")).toBeInTheDocument();
+      expect(screen.getByText(/Couldn't search “Kong”/)).toBeInTheDocument();
+    });
+
+    it("keeps a keyword's cached rows after a server error", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new HttpError("https://x.example/s", 503, "") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.queryByText(/Couldn't search/)).not.toBeInTheDocument();
+    });
+
+    it("uses one search for keywords that differ only in case or spacing, keeping the first spelling", () => {
+      const data: CallTrackers = {
+        meetingId: 7,
+        trackers: [
+          {
+            ...kong.trackers[0],
+            keywords: ["API Manager", "api manager ", "Gateway"].map((keyword) => ({ keyword, count: 1 })),
+          },
+        ],
+      };
+      renderTab({ data });
+      expect(asked).toEqual(["API Manager", "Gateway"]);
+    });
+
+    it("reports a failure only when every search failed", () => {
+      searchBy.set("Kong", { error: new Error("down") });
+      searchBy.set("Kong Gateway", { data: doc("2", "Gateway guide") });
+      renderTab();
+      expect(screen.getByText("Gateway guide")).toBeInTheDocument();
+      expect(screen.queryByText(/not available right now/)).not.toBeInTheDocument();
+      cleanup();
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.getByText(/not available right now/)).toBeInTheDocument();
+    });
   });
 
   describe("the tracker a link names (?tracker=)", () => {

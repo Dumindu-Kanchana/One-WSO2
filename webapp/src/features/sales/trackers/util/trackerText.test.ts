@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { TrackerMention } from "../types";
-import { filterByKeyword, filterBySide, markKeywords } from "./trackerText";
+import { countBySide, filterByKeyword, filterBySide, markKeywords } from "./trackerText";
 
 const mention = (over: Partial<TrackerMention>): TrackerMention => ({
   transcriptName: "t1",
@@ -128,6 +128,16 @@ describe("filters", () => {
     expect(filterBySide(list, "ALL")).toHaveLength(3);
     expect(filterBySide(list, "CUSTOMER").map((m) => m.line)).toEqual([1]);
     expect(filterBySide(list, "WSO2").map((m) => m.line)).toEqual([2]);
+  });
+
+  it("by side keeps the mentions whose side is unknown", () => {
+    expect(filterBySide(list, "UNKNOWN").map((m) => m.line)).toEqual([3]);
+  });
+
+  it("counts each side, the total being their sum", () => {
+    const counts = countBySide([...list, mention({ line: 4, authorRole: "UNKNOWN" })]);
+    expect(counts).toEqual({ ALL: 4, CUSTOMER: 1, WSO2: 1, UNKNOWN: 2 });
+    expect(counts.CUSTOMER + counts.WSO2 + counts.UNKNOWN).toBe(counts.ALL);
   });
 
   it("by keyword keeps the lines that hold it, or all when none is picked", () => {
