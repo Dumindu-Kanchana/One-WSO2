@@ -2713,6 +2713,9 @@ export const cado2ServiceUrls = {
   // Whether approval emails go out (D103; Admin).
   adminEmailNotifications: `${cado2BackendUrl}/admin/email-notifications`,
   adminQuoteVersions: `${cado2BackendUrl}/admin/quote-versions`,
+  // Approval reminders (D208) and who holds each approval role, per region (D209; Admin).
+  adminApprovalReminders: `${cado2BackendUrl}/admin/approval-reminders`,
+  adminApprovers: `${cado2BackendUrl}/admin/approvers`,
   // Insights (D106): Deal Desk and above, Admins.
   insightsApprovalOperations: `${cado2BackendUrl}/insights/approval-operations`,
   insightsQuotes: `${cado2BackendUrl}/insights/quotes`,

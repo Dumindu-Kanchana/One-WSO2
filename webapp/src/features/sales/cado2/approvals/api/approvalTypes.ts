@@ -99,7 +99,17 @@ export interface ApprovalStep {
   readonly approvedOnBehalf?: boolean;
   /** The caller, in Deal Desk, may approve this pending step for its approver now (D120). */
   readonly canApproveOnBehalf?: boolean;
+  /**
+   * D206: the emails of who can decide this undecided step (its approval
+   * request's recipients, from Asgardeo); null when decided or not looked up.
+   */
+  readonly approvers?: readonly string[] | null;
+  /** FOUND, NONE (nobody holds the role in the region) or UNAVAILABLE (the lookup failed). */
+  readonly approversStatus?: ApproversStatus | null;
 }
+
+/** How a step's approvers lookup went (D206). */
+export type ApproversStatus = "FOUND" | "NONE" | "UNAVAILABLE";
 
 /** POST /approvals/preview and GET …/approval-preview. */
 export interface ApprovalPreview {
