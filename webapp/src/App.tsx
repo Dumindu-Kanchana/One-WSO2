@@ -150,7 +150,6 @@ import PostPerformancePage from "@features/amplify/pages/dashboards/PostPerforma
 import ParticipationPage from "@features/amplify/pages/dashboards/ParticipationBoard";
 import ScorecardPage from "@features/amplify/pages/dashboards/ScorecardBoard";
 import InfluencePage from "@features/amplify/pages/dashboards/InfluenceBoard";
-import OwnPostsPage from "@features/amplify/pages/dashboards/OwnPostsBoard";
 import {
   AmplifyCanAdminRoute,
   AmplifyPointsRoute,
@@ -1493,12 +1492,16 @@ export default function App() {
               {/* Dashboarding: CAN_DASHBOARD only (GET /me).
                   AmplifyDashboardRoute sends everyone else to Celebrate. */}
               <Route path="amplify/dashboards" element={<Navigate to="/amplify/dashboards/glance" replace />} />
+              {/* Own Posts is now a view of Post Performance; old links land on it. */}
+              <Route
+                path="amplify/dashboards/own-posts"
+                element={<Navigate to="/amplify/dashboards/posts?view=own-posts" replace />}
+              />
               {(
                 [
                   ["glance", GlancePage],
                   ["operations", OperationsPage],
                   ["posts", PostPerformancePage],
-                  ["own-posts", OwnPostsPage],
                   ["participation", ParticipationPage],
                   ["scorecard", ScorecardPage],
                   // Influence (#2576): behind the `amplifyReferral` (or `amplifyPhase3`) preview flag.

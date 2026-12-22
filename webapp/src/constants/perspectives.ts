@@ -27,7 +27,6 @@ import { otherAppRow, otherAppsSections } from "@constants/otherApps";
 import {
   ArrowBigUpDash,
   AwardIcon,
-  PenLineIcon,
   Box as BoxIcon,
   BarChart3,
   TagsIcon,
@@ -680,7 +679,6 @@ export const AMPLIFY_DASHBOARD_POSTS_PATH = `${AMPLIFY_DASHBOARDS_PATH}/posts`;
 export const AMPLIFY_DASHBOARD_PARTICIPATION_PATH = `${AMPLIFY_DASHBOARDS_PATH}/participation`;
 export const AMPLIFY_DASHBOARD_SCORECARD_PATH = `${AMPLIFY_DASHBOARDS_PATH}/scorecard`;
 export const AMPLIFY_DASHBOARD_INFLUENCE_PATH = `${AMPLIFY_DASHBOARDS_PATH}/influence`;
-export const AMPLIFY_DASHBOARD_OWN_POSTS_PATH = `${AMPLIFY_DASHBOARDS_PATH}/own-posts`;
 const AMPLIFY_DASHBOARD_INFLUENCE_ID = "amplify-dashboard-influence";
 export const AMPLIFY_DASHBOARDING_GROUP_ID = "amplify-dashboarding";
 
@@ -688,7 +686,6 @@ const AMPLIFY_DASHBOARD_SECTIONS: PerspectiveSection[] = [
   { id: "amplify-dashboard-glance", label: "At A Glance", icon: EyeIcon, path: AMPLIFY_DASHBOARD_GLANCE_PATH },
   { id: "amplify-dashboard-operations", label: "Operations", icon: ActivityIcon, path: AMPLIFY_DASHBOARD_OPERATIONS_PATH },
   { id: "amplify-dashboard-posts", label: "Post Performance", icon: ChartColumnIcon, path: AMPLIFY_DASHBOARD_POSTS_PATH },
-  { id: "amplify-dashboard-own-posts", label: "Own Posts", icon: PenLineIcon, path: AMPLIFY_DASHBOARD_OWN_POSTS_PATH },
   { id: "amplify-dashboard-participation", label: "Participation", icon: UsersIcon, path: AMPLIFY_DASHBOARD_PARTICIPATION_PATH },
   { id: "amplify-dashboard-scorecard", label: "Scorecard", icon: GaugeIcon, path: AMPLIFY_DASHBOARD_SCORECARD_PATH },
   // How people heard about Amplify (#2576), behind the `amplifyReferral` (or `amplifyPhase3`) flag.
