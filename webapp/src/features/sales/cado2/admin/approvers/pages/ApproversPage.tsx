@@ -14,236 +14,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import { useState, type JSX, type ReactNode } from "react";
-import { alpha, Alert, Avatar, Box, Button, Chip, Skeleton, Stack, Typography, type Theme } from "@wso2/oxygen-ui";
+import { useState, type JSX } from "react";
+import { alpha, Alert, Box, Button, Chip, Skeleton, Stack, Typography } from "@wso2/oxygen-ui";
 import { GlobeIcon, PercentIcon, RefreshCwIcon, UsersIcon } from "@wso2/oxygen-ui-icons-react";
 import ErrorNotice from "@components/error-notice/ErrorNotice";
 import PageHeader from "@features/sales/cado2/components/page-header/PageHeader";
-import {
-  useApproverDirectory,
-  type ApproverGroup,
-  type ApproverRole,
-} from "@features/sales/cado2/admin/approvers/api/useApproverDirectory";
-import { initials } from "@features/sales/cado2/admin/approvers/initials";
-
-/** The tree's lines. */
-const LINE = (t: Theme) => t.palette.divider;
-/** How far each step of the chain steps in, and where its line runs (px). */
-const STEP_INDENT = 24;
-const LINE_X = 12;
-const GAP = 8;
-
-/** One person who holds the role. */
-function Person({ email, regional }: { readonly email: string; readonly regional: boolean }): JSX.Element {
-  return (
-    <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-      <Avatar
-        sx={(t) => ({
-          width: 22,
-          height: 22,
-          fontSize: 10,
-          fontWeight: 600,
-          bgcolor: alpha(regional ? t.palette.secondary.main : t.palette.primary.main, 0.15),
-          color: regional ? "secondary.main" : "primary.main",
-        })}
-        aria-hidden
-      >
-        {initials(email)}
-      </Avatar>
-      <Typography variant="body2" sx={{ userSelect: "text", wordBreak: "break-all" }}>
-        {email}
-      </Typography>
-    </Stack>
-  );
-}
-
-/** Who holds the role (in a region), or why nobody is shown. */
-function GroupPeople({ group, regional }: { readonly group: ApproverGroup; readonly regional: boolean }): JSX.Element {
-  if (group.status === "NONE") {
-    return (
-      <Typography variant="body2" color="warning.main">
-        Nobody holds this role{group.region ? ` in ${group.region}` : ""}. Assign it in Asgardeo.
-      </Typography>
-    );
-  }
-  if (group.status === "UNAVAILABLE") {
-    return (
-      <Typography variant="body2" color="text.secondary">
-        Couldn&apos;t load the people right now.
-      </Typography>
-    );
-  }
-  return (
-    <Stack spacing={0.5}>
-      {group.approvers.map((e) => (
-        <Person key={e} email={e} regional={regional} />
-      ))}
-    </Stack>
-  );
-}
-
-/** The regions whose lookup ended so. */
-function regionsWith(groups: readonly ApproverGroup[], status: ApproverGroup["status"]): string[] {
-  return groups.filter((g) => g.status === status).map((g) => g.region ?? "");
-}
-
-/** A role's card: its name, whether it's by region, and who holds it. */
-function RoleCard({
-  role,
-  region,
-  step,
-}: {
-  readonly role: ApproverRole;
-  /** The region shown, or null for all. */
-  readonly region: string | null;
-  readonly step?: number;
-}): JSX.Element {
-  const groups = role.regional && region ? role.groups.filter((g) => g.region === region) : role.groups;
-  return (
-    <Box
-      role="listitem"
-      aria-label={role.roleLabel}
-      sx={{ bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: 1.5, px: 2, py: 1.25 }}
-    >
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }} flexWrap="wrap" useFlexGap>
-        {step ? (
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-            Step {step}
-          </Typography>
-        ) : null}
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {role.roleLabel}
-        </Typography>
-        <Chip
-          size="small"
-          variant="outlined"
-          color={role.regional ? "secondary" : "default"}
-          label={role.regional ? "By region" : "All regions"}
-        />
-      </Stack>
-      {role.regional ? (
-        <Stack spacing={0.75}>
-          {groups.filter((g) => g.status === "FOUND").map((g) => (
-            <Stack key={g.region} direction="row" spacing={1.5} alignItems="flex-start">
-              <Typography
-                variant="caption"
-                sx={{ fontWeight: 600, minWidth: 52, pt: 0.4, color: "text.secondary" }}
-                aria-label={`Region ${g.region ?? ""}`}
-              >
-                {g.region}
-              </Typography>
-              <Box sx={{ minWidth: 0 }}>
-                <GroupPeople group={g} regional />
-              </Box>
-            </Stack>
-          ))}
-          {/* The regions with nobody, or that couldn't be read, on one line each. */}
-          {regionsWith(groups, "NONE").length > 0 ? (
-            <Typography variant="body2" color="warning.main">
-              Nobody in {regionsWith(groups, "NONE").join(", ")}. Assign it in Asgardeo.
-            </Typography>
-          ) : null}
-          {regionsWith(groups, "UNAVAILABLE").length > 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              Couldn&apos;t load {regionsWith(groups, "UNAVAILABLE").join(", ")} right now.
-            </Typography>
-          ) : null}
-        </Stack>
-      ) : (
-        <GroupPeople group={groups[0]} regional={false} />
-      )}
-    </Box>
-  );
-}
-
-/**
- * One node under a branch, joined to the line above it: a line down from the
- * previous node, then across to this one. `indent` steps the chain in.
- */
-function TreeItem({ indent, last, children }: { readonly indent: number; readonly last: boolean; readonly children: ReactNode }): JSX.Element {
-  return (
-    <Box
-      sx={{
-        position: "relative",
-        ml: `${indent}px`,
-        pl: 4,
-        pt: `${GAP}px`,
-        // Down from above: to this card's middle if it's the last, else on past it.
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          left: LINE_X,
-          top: 0,
-          height: last ? `calc(${GAP}px + 22px)` : "100%",
-          borderLeft: 2,
-          borderColor: LINE,
-        },
-        // Across to the card.
-        "&::after": {
-          content: '""',
-          position: "absolute",
-          left: LINE_X,
-          top: `calc(${GAP}px + 22px)`,
-          width: 32 - LINE_X,
-          borderTop: 2,
-          borderColor: LINE,
-        },
-      }}
-    >
-      {children}
-    </Box>
-  );
-}
-
-/** A branch's heading card. */
-function BranchCard({ icon, title, subtitle }: { readonly icon: ReactNode; readonly title: string; readonly subtitle: string }): JSX.Element {
-  return (
-    <Stack
-      direction="row"
-      spacing={1.5}
-      alignItems="center"
-      sx={(t) => ({
-        bgcolor: "background.paper",
-        border: 1,
-        borderColor: alpha(t.palette.primary.main, 0.4),
-        borderRadius: 1.5,
-        px: 2,
-        py: 1.25,
-        alignSelf: "flex-start",
-      })}
-    >
-      <Box
-        sx={(t) => ({
-          display: "flex",
-          p: 0.75,
-          borderRadius: 1,
-          bgcolor: alpha(t.palette.primary.main, 0.1),
-          color: "primary.main",
-        })}
-      >
-        {icon}
-      </Box>
-      <Box>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          {title}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
-          {subtitle}
-        </Typography>
-      </Box>
-    </Stack>
-  );
-}
-
-/** The roles with nobody in some region, so an Admin sees the gaps first. */
-function gaps(roles: readonly ApproverRole[], region: string | null): string[] {
-  return roles.flatMap((r) => {
-    const none = r.groups.filter((g) => g.status === "NONE" && (!region || !g.region || g.region === region));
-    if (none.length === 0) return [];
-    const where = none.map((g) => g.region).filter(Boolean);
-    return [where.length ? `${r.roleLabel} in ${where.join(", ")}` : r.roleLabel];
-  });
-}
+import { useApproverDirectory } from "@features/sales/cado2/admin/approvers/api/useApproverDirectory";
+import { gaps } from "@features/sales/cado2/admin/approvers/model/directoryModel";
+import RoleCard from "@features/sales/cado2/admin/approvers/components/RoleCard";
+import { BranchCard, BranchList, TreeItem } from "@features/sales/cado2/admin/approvers/components/TreeParts";
 
 /**
  * CadO2 Admin → Approvers by Region (D209), as one tree: the approval
@@ -280,7 +59,7 @@ export default function ApproversPage(): JSX.Element {
     if (d.chain.length === 0 && d.others.length === 0) {
       return <Alert severity="info">No approval roles to show.</Alert>;
     }
-    const missing = gaps([...d.chain, ...d.others], region);
+    const missing = gaps([...d.chain, ...d.others], d.regions, region);
     return (
       <Stack spacing={2}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap role="group" aria-label="Show region">
@@ -388,13 +167,13 @@ export default function ApproversPage(): JSX.Element {
                 <Box sx={{ width: 2, height: 20, bgcolor: "divider", display: { xs: "none", md: "block" } }} />
                 <Box sx={{ width: "100%", maxWidth: 520 }}>
                   <BranchCard icon={b.icon} title={b.title} subtitle={b.subtitle} />
-                  <Box role="list" aria-label={b.title} sx={{ pl: `${LINE_X}px` }}>
+                  <BranchList label={b.title}>
                     {b.roles.map((r, i) => (
-                      <TreeItem key={r.role} indent={b.stepped ? i * STEP_INDENT : 0} last={b.stepped || i === b.roles.length - 1}>
-                        <RoleCard role={r} region={region} step={b.stepped ? i + 1 : undefined} />
+                      <TreeItem key={r.role} step={b.stepped ? i : 0} last={b.stepped || i === b.roles.length - 1}>
+                        <RoleCard role={r} regions={d.regions} region={region} step={b.stepped ? i + 1 : undefined} />
                       </TreeItem>
                     ))}
-                  </Box>
+                  </BranchList>
                 </Box>
               </Stack>
             ))}

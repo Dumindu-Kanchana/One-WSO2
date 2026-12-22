@@ -56,6 +56,16 @@ const step = (
 });
 
 describe("StepApprovers (D206)", () => {
+  it("shows nothing on a decided step, even if approvers came with it", () => {
+    for (const status of ["APPROVED", "RETURNED", "CANCELLED"] as StepStatus[]) {
+      const { container, unmount } = render(
+        <StepApprovers step={step(status, "FOUND", ["rd@example.com"])} />,
+      );
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+  });
+
   it("says whom the step goes to: in a preview, on its turn, and after it", () => {
     const { rerender } = render(
       <StepApprovers step={step(null, "FOUND", ["rd@example.com"])} />,

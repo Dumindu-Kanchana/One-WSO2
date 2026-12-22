@@ -32,6 +32,13 @@ const DAY_CHOICES = Array.from({ length: 14 }, (_, i) => i + 1);
 
 const daysText = (n: number): string => (n === 1 ? "1 day" : `${n} days`);
 
+/** The default the backend uses too. */
+const DEFAULT_DAYS = 2;
+
+/** The saved days, or the default when they're missing or out of range. */
+const shownDays = (days: number | null | undefined): number =>
+  typeof days === "number" && DAY_CHOICES.includes(days) ? days : DEFAULT_DAYS;
+
 /**
  * CadO2 Admin → Approval Reminders (D208): when a quote waits with its
  * approvers longer than the chosen days, they are emailed again, then again
@@ -43,11 +50,12 @@ export default function ApprovalRemindersPage(): JSX.Element {
   const setting = useApprovalReminders();
   const save = useSaveApprovalReminders();
   const notify = useCado2Toast();
+  const days = shownDays(setting.data?.days);
 
-  const change = (enabled: boolean, days: number) => {
+  const change = (enabled: boolean, after: number) => {
     save.reset();
     save.mutate(
-      { enabled, days: enabled ? days : undefined },
+      { enabled, days: enabled ? after : undefined },
       {
         onSuccess: (saved) =>
           notify(saved.enabled ? `Reminders on: after ${daysText(saved.days)}` : "Approval reminders turned off"),
@@ -82,7 +90,7 @@ export default function ApprovalRemindersPage(): JSX.Element {
                 <Switch
                   checked={setting.data.enabled}
                   disabled={save.isPending}
-                  onChange={(_, on) => change(on, setting.data.days)}
+                  onChange={(_, on) => change(on, days)}
                 />
               }
               label={
@@ -96,7 +104,7 @@ export default function ApprovalRemindersPage(): JSX.Element {
               <TextField
                 select
                 size="small"
-                value={setting.data.days}
+                value={days}
                 disabled={save.isPending || !setting.data.enabled}
                 onChange={(e) => change(true, Number(e.target.value))}
                 sx={{ minWidth: 110 }}
@@ -110,9 +118,9 @@ export default function ApprovalRemindersPage(): JSX.Element {
               </TextField>
             </Stack>
             <Typography variant="body2" color="text.secondary">
-              If a quote is still waiting for approval after {daysText(setting.data.days)}, its approvers get a
+              If a quote is still waiting for approval after {daysText(days)}, its approvers get a
               reminder email. They get another one{" "}
-              {setting.data.days === 1 ? "every day" : `every ${daysText(setting.data.days)}`} until they approve or
+              {days === 1 ? "every day" : `every ${daysText(days)}`} until they approve or
               return the quote, up to 3 reminders in total. Weekends count as days.
             </Typography>
             {save.error ? (

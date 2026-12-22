@@ -23,13 +23,15 @@ import type { ApprovalStep } from "@features/sales/cado2/approvals/api/approvalT
 const FAILED = "\u0000failed";
 
 /**
- * What the approvers line starts with: "Will go to" in a preview, "Waiting
- * on" for the step whose turn it is, "Next" for the steps after it.
+ * What the approvers line starts with: "Will go to" in a preview (no status),
+ * "Waiting on" for the step whose turn it is, "Next" for the steps after it;
+ * null for a decided step, which already says who decided.
  */
-function approversLead(step: ApprovalStep): string {
+function approversLead(step: ApprovalStep): string | null {
   if (step.status === "PENDING") return "Waiting on";
   if (step.status === "WAITING") return "Next";
-  return "Will go to";
+  if (step.status == null) return "Will go to";
+  return null;
 }
 
 /**
@@ -46,7 +48,8 @@ export default function StepApprovers({
   // stale tick; FAILED when the browser refused the write.
   const [copied, setCopied] = useState<string | null>(null);
   const status = step.approversStatus;
-  if (!status) return null;
+  const lead = approversLead(step);
+  if (!status || !lead) return null;
 
   if (status === "NONE") {
     return (
@@ -109,7 +112,7 @@ export default function StepApprovers({
         variant="caption"
         sx={{ userSelect: "text", wordBreak: "break-word" }}
       >
-        <strong>{approversLead(step)}:</strong> {emails.join(", ")}
+        <strong>{lead}:</strong> {emails.join(", ")}
       </Typography>
       <Tooltip title={tip}>
         <IconButton

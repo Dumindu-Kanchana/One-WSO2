@@ -18,7 +18,6 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ApproversPage from "./ApproversPage";
-import { initials } from "../initials";
 import type { ApproverGroup, ApproverRole } from "../api/useApproverDirectory";
 
 const directory = { data: undefined as unknown, error: null as unknown, isPending: true, isFetching: false, refetch: vi.fn() };
@@ -97,9 +96,36 @@ describe("ApproversPage (D209)", () => {
     expect(screen.getByText("No approval roles to show.")).toBeInTheDocument();
   });
 
-  it("makes initials from the email", () => {
-    expect(initials("rd.na@example.com")).toBe("RN");
-    expect(initials("cro@example.com")).toBe("CR");
-    expect(initials("chief.of.staff@example.com")).toBe("CO");
+  it("doesn't break on a role with no groups, or a card that would be empty: it says nobody holds it", async () => {
+    Object.assign(directory, {
+      isPending: false,
+      data: {
+        configured: true,
+        regions: ["NA", "AFRICA"],
+        chain: [
+          role("REGIONAL_DIRECTOR", "Regional Director", true, [group("NA", ["rd.na@example.com"])]),
+          role("AREA_GM", "Area GM", true, [group("NA", []), group("AFRICA", ["gm.af@example.com"])]),
+          role("CFO", "CFO", false, []),
+        ],
+        others: [],
+      },
+    });
+    render(<ApproversPage />);
+    const items = within(screen.getByRole("list", { name: "Discount Approval Chain" })).getAllByRole("listitem");
+    expect(within(items[0]).getByText("Nobody in AFRICA. Assign it in Asgardeo.")).toBeInTheDocument();
+    expect(within(items[1]).getByText("Nobody in NA. Assign it in Asgardeo.")).toBeInTheDocument();
+    expect(within(items[2]).getByText("Nobody holds this role. Assign it in Asgardeo.")).toBeInTheDocument();
+    expect(screen.getByText(/Nobody holds Regional Director in AFRICA; Area GM in NA; CFO\./)).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "AFRICA" }));
+    expect(within(items[0]).getByText("Nobody in AFRICA. Assign it in Asgardeo.")).toBeInTheDocument();
+    expect(within(items[1]).getByText("gm.af@example.com")).toBeInTheDocument();
+  });
+
+  it("shows each person's initials", () => {
+    Object.assign(directory, { isPending: false, data });
+    render(<ApproversPage />);
+    const rd = within(screen.getByRole("list", { name: "Discount Approval Chain" })).getAllByRole("listitem")[0];
+    expect(within(rd).getByText("RN")).toBeInTheDocument();
   });
 });

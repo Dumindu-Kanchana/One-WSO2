@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ApprovalRemindersPage from "./ApprovalRemindersPage";
+import { Cado2ToastContext } from "@features/sales/cado2/components/toast/toastContext";
 
 const setting = { data: undefined as unknown, error: null as unknown, isPending: true, isFetching: false, refetch: vi.fn() };
 const save = {
@@ -36,7 +37,8 @@ vi.mock("@features/sales/cado2/admin/approval-reminders/api/useApprovalReminders
 const base = { enabled: false, days: 2, emailsOn: true, configured: true, updatedByEmail: null, updatedAt: null };
 
 beforeEach(() => {
-  save.mutate.mockClear();
+  save.mutate.mockReset();
+  Object.assign(save, { isPending: false, error: null });
 });
 
 describe("ApprovalRemindersPage (D208)", () => {
@@ -79,5 +81,45 @@ describe("ApprovalRemindersPage (D208)", () => {
     render(<ApprovalRemindersPage />);
     expect(screen.getByText(/isn.t set up in this environment/)).toBeInTheDocument();
     expect(screen.queryByText(/Approval emails are off/)).toBeNull();
+  });
+
+  it("says when a change is saved, in a toast", async () => {
+    const toast = vi.fn();
+    save.mutate.mockImplementation((input: { enabled: boolean; days?: number }, opts: { onSuccess: (v: unknown) => void }) =>
+      opts.onSuccess({ ...base, enabled: input.enabled, days: input.days ?? 2 }),
+    );
+    Object.assign(setting, { isPending: false, data: base });
+    render(
+      <Cado2ToastContext.Provider value={toast}>
+        <ApprovalRemindersPage />
+      </Cado2ToastContext.Provider>,
+    );
+    await userEvent.setup().click(screen.getByRole("switch", { name: "Send reminders to approvers" }));
+    expect(toast).toHaveBeenCalledWith("Reminders on: after 2 days");
+  });
+
+  it("can't be changed again while a change is saving", () => {
+    Object.assign(save, { isPending: true });
+    Object.assign(setting, { isPending: false, data: { ...base, enabled: true } });
+    render(<ApprovalRemindersPage />);
+    expect(screen.getByRole("switch", { name: "Send reminders to approvers" })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Remind after" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("says when a change couldn't be saved", () => {
+    Object.assign(save, { error: new Error("Server error") });
+    Object.assign(setting, { isPending: false, data: base });
+    render(<ApprovalRemindersPage />);
+    expect(screen.getByText(/Couldn.t change the approval reminders/)).toBeInTheDocument();
+  });
+
+  it("shows the default 2 days when the saved days are missing or out of range", () => {
+    for (const days of [null, 0, 15]) {
+      Object.assign(setting, { isPending: false, data: { ...base, enabled: true, days } });
+      const { unmount } = render(<ApprovalRemindersPage />);
+      expect(screen.getByText(/after 2 days, its approvers get a/)).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Remind after" })).toHaveTextContent("2 days");
+      unmount();
+    }
   });
 });
