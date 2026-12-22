@@ -555,13 +555,20 @@ describe("CallTrackersTab", () => {
       expect(screen.queryByRole("button", { name: /^Unknown/ })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Everyone 3" })).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByText(/looking at/)).toBeInTheDocument();
+      // Unknown mentions coming back must not bring the Unknown filter back with them.
+      rerender(ui({ ...data, trackers: data.trackers.map((t) => ({ ...t })) }));
+      expect(screen.getByRole("button", { name: "Everyone 4" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Unknown 1" })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByText(/looking at/)).toBeInTheDocument();
     });
   });
 
   describe("From Flight Deck with several keywords", () => {
     const doc = (id: string, title: string): SmartSearchResponse => ({
       answer: null,
-      sources: [kongSource({ documentId: id, title, driveLink: `https://docs.google.com/document/d/${id}/edit` })],
+      sources: [
+        kongSource({ documentId: id, title, fileExtension: "reference", driveLink: `https://vendor.example/page/${id}` }),
+      ],
       contents: [],
     });
 
@@ -600,6 +607,49 @@ describe("CallTrackersTab", () => {
       renderTab();
       expect(screen.queryByText("Kong deck")).not.toBeInTheDocument();
       expect(screen.queryByText(/Nothing found/)).not.toBeInTheDocument();
+      // The skeleton rows stand in for the materials: the aside has three and no result row.
+      const aside = screen.getByRole("complementary");
+      expect(aside.querySelectorAll(".MuiSkeleton-root")).toHaveLength(3);
+    });
+
+    it("names a keyword that could not be searched instead of saying nothing was found for it", () => {
+      searchBy.set("Kong", { data: { answer: null, sources: [], contents: [] } });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      const text = screen.getByText(/Nothing found for/).textContent ?? "";
+      expect(text).toContain("Nothing found for “Kong” in");
+      expect(text).not.toContain("Nothing found for “Kong”, “Kong Gateway”");
+      expect(text).toContain("Couldn't search “Kong Gateway”.");
+    });
+
+    it("keeps the rows and notes the keyword that could not be searched", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck") });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.getByText(/Couldn't search “Kong Gateway”/)).toBeInTheDocument();
+    });
+
+    it("keeps cached rows when every search errored", () => {
+      searchBy.set("Kong", { data: doc("1", "Kong deck"), error: new Error("refetch failed") });
+      searchBy.set("Kong Gateway", { error: new Error("down") });
+      renderTab();
+      expect(screen.getByText("Kong deck")).toBeInTheDocument();
+      expect(screen.queryByText(/not available right now/)).not.toBeInTheDocument();
+    });
+
+    it("uses one search for keywords that differ only in case or spacing, keeping the first spelling", () => {
+      const data: CallTrackers = {
+        meetingId: 7,
+        trackers: [
+          {
+            ...kong.trackers[0],
+            keywords: ["API Manager", "api manager ", "Gateway"].map((keyword) => ({ keyword, count: 1 })),
+          },
+        ],
+      };
+      renderTab({ data });
+      expect(asked).toEqual(["API Manager", "Gateway"]);
     });
 
     it("reports a failure only when every search failed", () => {

@@ -15,7 +15,7 @@
 // under the License.
 
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router";
 import {
   alpha,
@@ -248,6 +248,10 @@ function TrackerCard({
   // After a refresh the Unknown mentions may be gone; the filter then starts over rather than show nothing.
   const activeSide: SideFilter = side === "UNKNOWN" && !hasUnknown ? "ALL" : side;
   const shown = filterBySide(byKeyword, activeSide);
+  // The stored choice is reset too, so Unknown mentions coming back later are not selected unasked.
+  useEffect(() => {
+    if (side === "UNKNOWN" && !hasUnknown) onSide("ALL");
+  }, [side, hasUnknown, onSide]);
 
   return (
     <Paper variant="outlined" component="section" aria-label={`${tracker.name} tracker`} sx={{ overflow: "hidden" }}>
@@ -397,7 +401,13 @@ function MentionRow({
  */
 function RelatedMaterials({ entry }: { entry: CallTracker }) {
   const sourceName = smartSearchSourceName();
-  const searched = [...new Set(entry.keywords.map((k) => k.keyword))].slice(0, MAX_MATERIAL_KEYWORDS);
+  // One search per keyword however it is spelled ("API Manager" and "API manager"), the first spelling kept.
+  const distinct = new Map<string, string>();
+  for (const { keyword } of entry.keywords) {
+    const key = keyword.trim().toLowerCase();
+    if (key !== "" && !distinct.has(key)) distinct.set(key, keyword);
+  }
+  const searched = [...distinct.values()].slice(0, MAX_MATERIAL_KEYWORDS);
   const keywords = searched.length > 0 ? searched : [entry.tracker.name];
   const searches = useSmartSearchSourcesFor(keywords);
   const [previewing, setPreviewing] = useState<RelatedMaterial | null>(null);
@@ -410,7 +420,11 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
   // Rows already found are shown while another keyword is still being searched.
   const isLoading = materials.length === 0 && searches.some((s) => s.isLoading);
   // A failure only counts when no search answered.
-  const failed = searches.every((s) => s.error);
+  const failed = materials.length === 0 && searches.every((s) => s.error);
+  // A keyword whose search failed was not looked up, so it is not reported as having nothing.
+  const unsearched = keywords.filter((_, i) => searches[i].error);
+  const answered = keywords.filter((_, i) => !searches[i].error);
+  const quoted = (list: readonly string[]) => list.map((k) => `“${k}”`).join(", ");
 
   const preview = (material: RelatedMaterial) => {
     setPreviewing(material);
@@ -468,7 +482,8 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
           </Typography>
         ) : materials.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            Nothing found for {keywords.map((k) => `“${k}”`).join(", ")} in {sourceName}.
+            Nothing found for {quoted(answered)} in {sourceName}.
+            {unsearched.length > 0 && ` Couldn't search ${quoted(unsearched)}.`}
           </Typography>
         ) : (
           <Stack spacing={1}>
@@ -533,6 +548,11 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
               </Stack>
             ))}
           </Stack>
+        )}
+        {materials.length > 0 && unsearched.length > 0 && (
+          <Typography variant="caption" color="text.secondary">
+            Couldn&apos;t search {quoted(unsearched)}.
+          </Typography>
         )}
 
         <Typography variant="caption" color="text.secondary">
