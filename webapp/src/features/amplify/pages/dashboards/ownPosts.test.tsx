@@ -110,7 +110,7 @@ describe("Own Posts board", () => {
     h.days.length = 0;
   });
 
-  it("shows the totals and one row per post, newest first, one 'Reach off' cell where not measured", () => {
+  it("shows the totals and one row per post, newest first, one 'No reading yet' cell where not measured", () => {
     render(<OwnPostsPage />);
     expect(screen.getByRole("region", { name: "Own posts" }).textContent).toContain("3");
     expect(screen.getByRole("region", { name: "Engagement" }).textContent).toContain("on 2 measured posts");
@@ -118,7 +118,7 @@ describe("Own Posts board", () => {
     expect(names()).toEqual(["Author 3", "Author 2", "Author 1"]);
     expect(bodyRows().map((r) => r.querySelectorAll("td")[1].textContent)).toEqual(["Dec 13", "Dec 12", "Dec 11"]);
     expect(within(bodyRows()[0]).getAllByLabelText("Not measured")).toHaveLength(1);
-    expect(bodyRows()[0].textContent).toContain("Reach off");
+    expect(bodyRows()[0].textContent).toContain("No reading yet");
     expect(bodyRows()[0].textContent).toContain("Live");
     // Only LinkedIn links are offered.
     expect(within(bodyRows()[0]).queryByRole("link")).toBeNull();
@@ -129,9 +129,9 @@ describe("Own Posts board", () => {
     render(<OwnPostsPage />);
     const reactions = () => bodyRows().map((r) => r.querySelectorAll("td")[5].textContent);
     fireEvent.click(within(table()).getByRole("button", { name: "Reactions" }));
-    expect(reactions()).toEqual(["5", "2", "Reach off"]);
+    expect(reactions()).toEqual(["5", "2", "No reading yet"]);
     fireEvent.click(within(table()).getByRole("button", { name: "Reactions" }));
-    expect(reactions()).toEqual(["2", "5", "Reach off"]);
+    expect(reactions()).toEqual(["2", "5", "No reading yet"]);
   });
 
   it("sorts by author A to Z first, then Z to A", () => {
@@ -239,15 +239,60 @@ describe("Own Posts board", () => {
         <OwnPostsBoard data={mixed} />
       </MemoryRouter>,
     );
-    const chip = within(bodyRows()[0]).getByText("Removed");
-    expect(chip.closest("[aria-describedby]") ?? chip.closest("[aria-label]")).toBeTruthy();
-    expect(REMOVED_HINT).toContain("PO team");
     expect(screen.getByRole("region", { name: "Points" }).textContent).toContain("after 1 removed");
     const filter = screen.getByRole("group", { name: "Filter by status" });
     fireEvent.click(within(filter).getByRole("button", { name: /^Removed/ }));
     expect(names()).toEqual(["Author 4"]);
     fireEvent.click(within(filter).getByRole("button", { name: /^Live/ }));
     expect(names()).toEqual(["Author 3", "Author 2", "Author 1"]);
+  });
+
+  it("explains Removed in a tooltip that describes the chip, from the keyboard too", async () => {
+    const mixed = { ...board, items: [...board.items, post(4, { name: "Author 4", status: "REMOVED", points: 0 })] };
+    render(
+      <MemoryRouter>
+        <OwnPostsBoard data={mixed} />
+      </MemoryRouter>,
+    );
+    const chip = within(bodyRows()[0]).getByText("Removed").closest<HTMLElement>("[tabindex]")!;
+    fireEvent.focus(chip);
+    fireEvent.mouseOver(chip);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip.textContent).toBe(REMOVED_HINT);
+    expect(chip.getAttribute("aria-describedby")).toBe(tip.id);
+  });
+
+  it("drops a Removed filter that a new period has no chips for", () => {
+    const mixed = { ...board, windowDays: 90, items: [...board.items, post(4, { name: "Author 4", status: "REMOVED", points: 0 })] };
+    const { rerender } = render(
+      <MemoryRouter>
+        <OwnPostsBoard data={mixed} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /^Removed/ }));
+    expect(names()).toEqual(["Author 4"]);
+    rerender(
+      <MemoryRouter>
+        <OwnPostsBoard data={board} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("group", { name: "Filter by status" })).toBeNull();
+    expect(names()).toEqual(["Author 3", "Author 2", "Author 1"]);
+  });
+
+  it("keeps the period in the address, so a link opens it", () => {
+    render(<OwnPostsPage at="/amplify/dashboards/posts?view=own-posts&days=365" />);
+    expect(h.days.at(-1)).toBe(365);
+    expect(screen.getByText(/last 365 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+    expect(search()).toBe("?view=own-posts&days=90");
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    expect(search()).toBe("?view=own-posts");
+  });
+
+  it("falls back to 30 days for a period it doesn't offer", () => {
+    render(<OwnPostsPage at="/amplify/dashboards/posts?view=own-posts&days=7" />);
+    expect(h.days.at(-1)).toBe(30);
   });
 
   it("opens the author's popup from their name", () => {

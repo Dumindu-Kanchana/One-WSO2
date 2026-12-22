@@ -38,7 +38,7 @@ import { useAmplifyGrant } from "../../api/useAmplifyEditorAccess";
 import CsvDownloadButton from "../../components/CsvDownloadButton";
 import { Block, BoardState, Empty, StatCard } from "../../components/DashboardParts";
 import FilterChips from "../../components/FilterChips";
-import PersonLink from "../../components/PersonLink";
+import PersonLink from "@features/amplify/components/PersonLink";
 import { compactNum, localShortDate, num, updatedStamp } from "../../util/dashboardFormat";
 import { isAllowedLink } from "../../util/linkedinPost";
 
@@ -50,6 +50,11 @@ export const OWN_POSTS_WINDOWS = [
 ] as const;
 
 export type OwnPostsWindow = (typeof OWN_POSTS_WINDOWS)[number]["value"];
+
+/** A period from the address (`?days=`), or 30 days when it is missing or not one the view offers. */
+export function ownPostsWindowOf(raw: string | null): OwnPostsWindow {
+  return OWN_POSTS_WINDOWS.find((w) => w.value === raw)?.value ?? "30";
+}
 
 const PAGE_SIZE = 20;
 
@@ -88,8 +93,9 @@ function StatusChip({ status }: { status: DashboardOwnPost["status"] }) {
 
 /**
  * Employees' own posts for `data.windowDays` days: four totals, then every post with its status, points and LinkedIn's
- * counts. Columns nobody has (category, LinkedIn's counts) are left out; a post without a reading shows one "Reach
- * off" cell instead of five dashes. Searchable, sortable, and filterable by status when anything was removed.
+ * counts. Columns nobody has (category, LinkedIn's counts) are left out; a post without a reading shows one "No
+ * reading yet" cell instead of five dashes (the API doesn't say whether the author has Reach on, only that there is
+ * no reading). Searchable, sortable, and filterable by status when anything was removed.
  */
 export function OwnPostsBoard({
   data,
@@ -107,12 +113,15 @@ export function OwnPostsBoard({
   const showCategory = data.items.some((p) => p.categoryLabel);
   const showMetrics = data.items.some((p) => p.metrics);
   const removed = data.items.filter((p) => p.status === "REMOVED").length;
+  // The status chips show only when something was removed; without them a kept "Removed" filter (from another
+  // period) would hide every row with nothing on screen to undo it, so it counts as "All".
+  const shownStatus: StatusFilter = removed ? status : "all";
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const hits = data.items.filter(
       (p) =>
-        (status === "all" || p.status === status) &&
+        (shownStatus === "all" || p.status === shownStatus) &&
         (!q || p.name.toLowerCase().includes(q) || (p.categoryLabel ?? "").toLowerCase().includes(q)),
     );
     const byName = (a: DashboardOwnPost, b: DashboardOwnPost) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
@@ -136,7 +145,7 @@ export function OwnPostsBoard({
                   : metric(a, k) - metric(b, k);
       return (sort.desc ? -c : c) || byName(a, b);
     });
-  }, [data.items, query, status, sort]);
+  }, [data.items, query, shownStatus, sort]);
 
   const lastPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
   const at = Math.min(page, lastPage);
@@ -172,7 +181,7 @@ export function OwnPostsBoard({
           detail={
             t.measured
               ? `${num(t.comments)} comments · ${num(t.reshares)} reshares, on ${num(t.measured)} measured ${t.measured === 1 ? "post" : "posts"}`
-              : "No author has turned on Reach yet"
+              : "No LinkedIn readings in this period yet"
           }
         />
         <StatCard
@@ -211,7 +220,7 @@ export function OwnPostsBoard({
               <Box sx={{ mb: 1.5 }}>
                 <FilterChips
                   ariaLabel="Filter by status"
-                  value={status}
+                  value={shownStatus}
                   onChange={(v) => {
                     setStatus(v);
                     setPage(0);
@@ -273,7 +282,7 @@ export function OwnPostsBoard({
                             ))
                           ) : (
                             <TableCell colSpan={METRIC_COLUMNS.length} align="center" aria-label="Not measured" sx={{ color: "text.disabled", fontStyle: "italic" }}>
-                              Reach off
+                              No reading yet
                             </TableCell>
                           ))}
                         <TableCell align="right" sx={{ width: 48 }}>
@@ -310,8 +319,8 @@ export function OwnPostsBoard({
             )}
             <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
               {showMetrics
-                ? "LinkedIn's latest counts, for authors who turned on Reach. “Reach off”: the author hasn't, so LinkedIn's counts aren't read."
-                : "LinkedIn's counts appear here once an author turns on Reach."}
+                ? "LinkedIn's latest counts, for authors who turned on Reach. “No reading yet”: Amplify has no LinkedIn reading for that post (the author hasn't turned on Reach, it was a submitted link, or it hasn't been read yet)."
+                : "LinkedIn's counts appear here once a post of a Reach-connected author has been read."}
             </Typography>
           </>
         )}
