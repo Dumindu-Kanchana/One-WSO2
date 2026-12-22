@@ -32,6 +32,7 @@ import { useActivePerspective } from "@context/perspective/PerspectiveContext";
 import type { PerspectiveSection } from "@constants/perspectives";
 import { useUserGuideUrl } from "@features/security/api/useUserGuideUrl";
 import { useRiskProcedureUrl } from "@features/security/api/useRiskProcedureUrl";
+import { useComplianceUrl } from "@features/security/api/useComplianceUrl";
 import { useComplianceCalendarUrl } from "@features/security/api/useComplianceCalendarUrl";
 import { NOVERA_PERSPECTIVE_KEY, useNoveraRail, type NoveraRail } from "@features/novera/useNoveraRail";
 import {
@@ -181,9 +182,14 @@ function NoveraSideRail({ collapsed }: SideRailProps): JSX.Element {
 // Top-level rows drawn as new-tab anchors (see LeafItem `href`).
 const OUTBOUND_LEAF_IDS: ReadonlySet<string> = new Set([
   "security-user-guide",
-  "security-risk-procedure",
   "security-compliance-calendar",
 ]);
+
+// The SOP-Governance group: a dropdown of outbound links, built in
+// PerspectiveRail from backend-served URLs (not registry data).
+const SOP_GROUP_ID = "security-sop-governance";
+const SOP_COMPLIANCE_ID = "security-sop-compliance";
+const SOP_RISK_ID = "security-sop-risk-management";
 
 /** The left rail of the active perspective: its overview, its sections with their badges, and Settings. */
 function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: NoveraRail }): JSX.Element {
@@ -211,8 +217,23 @@ function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: Nover
   const userGuide = useUserGuideUrl(active.key === "security");
   // Same backend-served, privilege-gated link as the user guide above.
   const riskProcedure = useRiskProcedureUrl(active.key === "security");
-  // Not gated on a GRC grant, unlike the two above — every internal employee
-  // gets it, so it shows even when the rest of the perspective is empty.
+  // The Compliance SOP, the other half of SOP-Governance. Like the calendar
+  // below, not gated on a GRC grant: every internal employee gets it. So it is
+  // left out of hasHelpLinks, which is how the rail tells no-access people apart.
+  const complianceSop = useComplianceUrl(active.key === "security");
+  const sopRows = useMemo(
+    () =>
+      active.key === "security"
+        ? [
+            { id: SOP_COMPLIANCE_ID, label: "Compliance", url: complianceSop.data?.url },
+            { id: SOP_RISK_ID, label: "Risk Management", url: riskProcedure.data?.url },
+          ].filter((r): r is { id: string; label: string; url: string } => Boolean(r.url))
+        : [],
+    [active.key, complianceSop.data?.url, riskProcedure.data?.url],
+  );
+  // Not gated on a GRC grant, unlike the User Guide and Risk Procedure links —
+  // every internal employee gets it, so it shows even when the rest of the
+  // perspective is empty.
   const complianceCalendar = useComplianceCalendarUrl(active.key === "security");
   // The User Guide and Risk Procedure links come back empty for anyone with no
   // GRC access, so "neither has a URL" is how the rail tells that person apart.
@@ -334,8 +355,12 @@ function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: Nover
   // Nested rows whose address is known ahead (a linked app): drawn as anchors
   // in the expanded rail.
   const linkIds = useMemo(
-    () => new Set(sections.flatMap((s) => (s.children ?? []).filter((c) => c.outboundUrl).map((c) => c.id))),
-    [sections],
+    () =>
+      new Set([
+        ...sections.flatMap((s) => (s.children ?? []).filter((c) => c.outboundUrl).map((c) => c.id)),
+        ...sopRows.map((r) => r.id),
+      ]),
+    [sections, sopRows],
   );
 
   // Top-level route rows navigate through their own wrapping anchor; nested
@@ -360,6 +385,13 @@ function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: Nover
     // running the action too would open it twice. The collapsed rail's flyout
     // draws the row without the link, so there the action is what opens it.
     if (!collapsed && linkIds.has(id)) return;
+    // A SOP-Governance row on the collapsed rail's flyout has no anchor of its
+    // own, so the selection is what opens it.
+    const sopRow = sopRows.find((r) => r.id === id);
+    if (sopRow) {
+      window.open(sopRow.url, "_blank", "noopener,noreferrer");
+      return;
+    }
     const action = actionById.get(id);
     if (action) {
       action({ queryClient });
@@ -421,9 +453,9 @@ function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: Nover
           )}
 
           {/* Compliance Calendar is open to every employee. Someone with no GRC
-              access has nothing else here, so it leads the list; someone with
-              access sees it pinned at the bottom beside the User Guide instead
-              (see below). */}
+              access has no app groups here, only this row and SOP-Governance >
+              Compliance, so it leads the list; someone with access sees it
+              pinned at the bottom beside the User Guide instead (see below). */}
           {active.key === "security" && complianceCalendar.data?.url && calendarOnTop && (
             <LeafItem
               id="security-compliance-calendar"
@@ -445,7 +477,41 @@ function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: Nover
             />
           ))}
 
-          {sections.length === 0 && !collapsed && (
+          {/* SOP-Governance: Compliance and Risk Management, each an outbound
+              link served by the GRC backend. Literal Sidebar.Item children —
+              see the note in SectionNode. */}
+          {sopRows.length > 0 && (
+            <GroupList>
+              <Sidebar.Item id={SOP_GROUP_ID}>
+                <Sidebar.ItemIcon>
+                  <ClipboardListIcon size={RAIL_ICON_SIZE} />
+                </Sidebar.ItemIcon>
+                <Sidebar.ItemLabel sx={ELLIPSIS_SX}>SOP-Governance</Sidebar.ItemLabel>
+                {sopRows.map((r) => (
+                  <Sidebar.Item
+                    key={r.id}
+                    id={r.id}
+                    sx={{ pl: NESTED_LABEL_PL }}
+                    link={
+                      <Link href={r.url} target="_blank" rel="noopener noreferrer" color="inherit" underline="none" />
+                    }
+                  >
+                    <Sidebar.ItemLabel sx={ELLIPSIS_SX}>{r.label}</Sidebar.ItemLabel>
+                    <Sidebar.ItemBadge color="default" sx={{ bgcolor: "transparent", mr: -1.5 }}>
+                      <Box sx={{ display: "flex", ml: -0.5, mr: -1 }}>
+                        <ArrowUpRightIcon size={11} />
+                        <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                          (opens in a new tab)
+                        </Box>
+                      </Box>
+                    </Sidebar.ItemBadge>
+                  </Sidebar.Item>
+                ))}
+              </Sidebar.Item>
+            </GroupList>
+          )}
+
+          {sections.length === 0 && sopRows.length === 0 && !collapsed && (
             <Box sx={{ px: 3, py: 1 }}>
               <Typography variant="body2" color="text.secondary">
                 No sub-sections yet. Use the app switcher to change function.
@@ -460,18 +526,10 @@ function PerspectiveRail({ collapsed, novera }: SideRailProps & { novera?: Nover
             opening a gap from the groups above. showDividers is off, so no
             rule is drawn between the two; the gap alone is the separation.
             Only Security and Compliance has anything to put here today. */}
-        {active.key === "security" && (hasHelpLinks || (calendarPinned && complianceCalendar.data?.url)) && (
+        {active.key === "security" && (userGuide.data?.url || (calendarPinned && complianceCalendar.data?.url)) && (
           <Sidebar.Category sx={{ mt: "auto" }}>
             {userGuide.data?.url && (
               <LeafItem id="security-user-guide" label="User Guide" icon={BookOpenIcon} href={userGuide.data.url} />
-            )}
-            {riskProcedure.data?.url && (
-              <LeafItem
-                id="security-risk-procedure"
-                label="Risk Procedure"
-                icon={ClipboardListIcon}
-                href={riskProcedure.data.url}
-              />
             )}
             {calendarPinned && complianceCalendar.data?.url && (
               <LeafItem

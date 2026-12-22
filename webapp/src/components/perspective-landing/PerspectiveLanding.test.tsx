@@ -47,6 +47,10 @@ const calendarUrl: { current: string | undefined } = { current: undefined };
 vi.mock("@features/security/api/useComplianceCalendarUrl", () => ({
   useComplianceCalendarUrl: () => ({ data: calendarUrl.current ? { url: calendarUrl.current } : undefined }),
 }));
+const complianceUrl: { current: string | undefined } = { current: undefined };
+vi.mock("@features/security/api/useComplianceUrl", () => ({
+  useComplianceUrl: () => ({ data: complianceUrl.current ? { url: complianceUrl.current } : undefined }),
+}));
 vi.mock("@context/perspective/PerspectiveContext", () => ({
   useActivePerspective: () => perspective.current,
 }));
@@ -85,6 +89,7 @@ const leaf = (id: string, path: string): PerspectiveSection => ({ id, label: id,
 
 beforeEach(() => {
   calendarUrl.current = undefined;
+  complianceUrl.current = undefined;
   visibility.current = {
     resolveVisible: () => true,
     isResolving: false,
@@ -250,6 +255,42 @@ describe("a perspective landing that forwards to the first item", () => {
       "href",
       "https://calendar.example",
     );
+  });
+
+  // Same for the SOP-Governance Compliance link, which the rail fetches itself.
+  it("lists Compliance instead of saying nothing is open", () => {
+    complianceUrl.current = "https://compliance.example";
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/security"]}>
+          <Routes>
+            <Route path="/security" element={<PerspectiveLanding />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText("Nothing here for you yet")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("list")).getByRole("link", { name: /^Compliance/ })).toHaveAttribute(
+      "href",
+      "https://compliance.example",
+    );
+  });
+
+  it("does not list a cached Compliance link on another perspective", () => {
+    complianceUrl.current = "https://compliance.example";
+    perspective.current = { ...perspective.current, key: "engineering", path: "/engineering" } as PerspectiveDef;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/engineering"]}>
+          <Routes>
+            <Route path="/engineering" element={<PerspectiveLanding />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("link", { name: /Compliance/ })).not.toBeInTheDocument();
   });
 
   // A disabled query still returns cached data, so a calendar URL loaded in

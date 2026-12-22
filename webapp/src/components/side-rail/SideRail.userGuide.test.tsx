@@ -53,12 +53,12 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().pathname}</div>;
 }
 
-function renderSideRail(initialPath = "/") {
+function renderSideRail(initialPath = "/", collapsed = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialPath]}>
-        <SideRail collapsed={false} />
+        <SideRail collapsed={collapsed} />
         <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -101,7 +101,7 @@ describe("SideRail's User Guide row", () => {
     expect(link.getAttribute("target")).toBe("_blank");
   });
 
-  it("shows the Risk Procedure row next to it when that URL is configured", async () => {
+  it("shows Risk Management (the Risk Procedure) under SOP-Governance when that URL is configured", async () => {
     authFetch.mockImplementation((url: string) =>
       jsonOnce({
         url: url.includes("risk-procedure") ? "https://example.com/risk-procedure" : "https://example.com/user-guide",
@@ -109,10 +109,26 @@ describe("SideRail's User Guide row", () => {
     );
     renderSideRail();
 
-    const link = await screen.findByRole("link", { name: /Risk Procedure/i });
+    // The group starts closed; open it to reach its rows.
+    fireEvent.click(await screen.findByText("SOP-Governance"));
+    const link = await screen.findByRole("link", { name: /Risk Management/i });
     expect(link.getAttribute("href")).toBe("https://example.com/risk-procedure");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(screen.getByRole("link", { name: /User Guide/i })).toBeTruthy();
+    expect(screen.queryByText("Risk Procedure")).toBeNull();
+  });
+
+  it("shows Compliance under SOP-Governance for someone with no GRC link at all", async () => {
+    authFetch.mockImplementation((url: string) =>
+      jsonOnce({ url: url.endsWith("/compliance-url") ? "https://example.com/compliance" : "" }),
+    );
+    renderSideRail();
+
+    fireEvent.click(await screen.findByText("SOP-Governance"));
+    const link = await screen.findByRole("link", { name: /^Compliance(?! Calendar)/ });
+    expect(link.getAttribute("href")).toBe("https://example.com/compliance");
+    expect(screen.queryByText("Risk Management")).toBeNull();
+    expect(screen.queryByText("User Guide")).toBeNull();
   });
 
   it("shows the Calendar row on its own, for someone with no GRC link at all", async () => {
@@ -158,7 +174,7 @@ describe("SideRail's User Guide row", () => {
     expect(screen.queryByText("Calendar")).toBeNull();
   });
 
-  it.each(["User Guide", "Risk Procedure", "Calendar"])(
+  it.each(["User Guide", "Calendar"])(
     "clicking %s leaves the current route alone",
     async (name) => {
       authFetch.mockImplementation(() => jsonOnce({ url: "https://example.com/doc" }));
@@ -172,6 +188,70 @@ describe("SideRail's User Guide row", () => {
     },
   );
 
+  describe("SOP-Governance rows", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    // Both rows are real anchors in the expanded rail, so the click already opens
+    // the tab; running window.open as well would open it twice.
+    it.each(["Compliance", "Risk Management"])(
+      "clicking %s in the expanded rail leaves the route alone and does not call window.open",
+      async (name) => {
+        const open = vi.spyOn(window, "open").mockReturnValue(null);
+        authFetch.mockImplementation((url: string) =>
+          jsonOnce({
+            url: url.endsWith("/compliance-url") ? "https://example.com/compliance" : "https://example.com/doc",
+          }),
+        );
+        renderSideRail("/security/risk/add");
+
+        fireEvent.click(await screen.findByText("SOP-Governance"));
+        fireEvent.click(await screen.findByText(name));
+
+        expect(screen.getByTestId("location").textContent).toBe("/security/risk/add");
+        expect(open).not.toHaveBeenCalled();
+      },
+    );
+
+    // The collapsed rail's flyout draws the row without its anchor, so the
+    // selection itself has to open the link.
+    it("opens the link with window.open when picked from the collapsed rail's flyout", async () => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      authFetch.mockImplementation((url: string) =>
+        jsonOnce({ url: url.endsWith("/compliance-url") ? "https://example.com/compliance" : "" }),
+      );
+      renderSideRail("/security/risk/add", true);
+
+      fireEvent.click(await screen.findByLabelText("SOP-Governance"));
+      fireEvent.click(await screen.findByText("Compliance"));
+
+      expect(open).toHaveBeenCalledWith("https://example.com/compliance", "_blank", "noopener,noreferrer");
+      expect(screen.getByTestId("location").textContent).toBe("/security/risk/add");
+    });
+  });
+
+  // The Risk Procedure no longer has a row in the pinned list, so it alone must
+  // not open that list.
+  it("draws no empty pinned list when only the Risk Procedure URL is configured", async () => {
+    authFetch.mockImplementation((url: string) =>
+      jsonOnce({ url: url.includes("risk-procedure") ? "https://example.com/risk-procedure" : "" }),
+    );
+    const queryClient = renderSideRail();
+
+    await settled(queryClient, {
+      "user-guide-url": "success",
+      "risk-procedure-url": "success",
+      "compliance-url": "success",
+      "compliance-calendar-url": "success",
+    });
+    fireEvent.click(await screen.findByText("SOP-Governance"));
+    await screen.findByRole("link", { name: /Risk Management/i });
+
+    const emptyLists = Array.from(document.querySelectorAll("ul")).filter((ul) => !ul.querySelector("li"));
+    expect(emptyLists).toHaveLength(0);
+  });
+
   it("stays hidden when the backend has no URL configured", async () => {
     authFetch.mockImplementation(() => jsonOnce({ url: "" }));
     const queryClient = renderSideRail();
@@ -179,10 +259,11 @@ describe("SideRail's User Guide row", () => {
     await settled(queryClient, {
       "user-guide-url": "success",
       "risk-procedure-url": "success",
+      "compliance-url": "success",
       "compliance-calendar-url": "success",
     });
     expect(screen.queryByText("User Guide")).toBeNull();
-    expect(screen.queryByText("Risk Procedure")).toBeNull();
+    expect(screen.queryByText("SOP-Governance")).toBeNull();
     expect(screen.queryByText("Calendar")).toBeNull();
   });
 
