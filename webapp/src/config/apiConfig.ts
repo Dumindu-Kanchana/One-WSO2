@@ -471,6 +471,9 @@ export const parServiceUrls = {
   parRejectedReviews: (parCycleId: number) =>
     `${parBackendUrl}/par-cycles/${parCycleId}/rejected-reviews`,
   parAllRatings: (parCycleId: number) => `${parBackendUrl}/par-cycles/${parCycleId}/par-ratings`,
+  // An employee's PAR in every cycle they took part in; PAR admins only.
+  parEmployeeSummary: (workEmail: string) =>
+    `${parBackendUrl}/par-ratings/summary/${encodeURIComponent(workEmail)}`,
   parSyncEmployee: (parCycleId: number, workEmail: string) =>
     `${parBackendUrl}/par-cycles/${parCycleId}/employees/${encodeURIComponent(workEmail)}/sync`,
   // Restoring a rejected review reuses par360Review's PATCH above, called
