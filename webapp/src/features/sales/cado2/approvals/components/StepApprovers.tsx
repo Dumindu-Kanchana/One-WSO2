@@ -51,7 +51,8 @@ export default function StepApprovers({
   const lead = approversLead(step);
   if (!status || !lead) return null;
 
-  if (status === "NONE") {
+  // A lookup that found no one is the same as nobody holding the role.
+  if (status === "NONE" || (status === "FOUND" && !step.approvers?.length)) {
     return (
       <Typography
         variant="caption"

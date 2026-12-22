@@ -50,6 +50,9 @@ export function useApprovalReminders(): UseQueryResult<ApprovalRemindersSetting,
     queryFn: async () => authedGet<ApprovalRemindersSetting>(cado2ServiceUrls.adminApprovalReminders, await getToken()),
     enabled: ready,
     retry: httpRetry,
+    // emailsOn comes from another Admin page (Email Notifications): read it
+    // afresh each time this page opens, not from the cache.
+    refetchOnMount: "always",
   });
 }
 

@@ -56,6 +56,15 @@ const step = (
 });
 
 describe("StepApprovers (D206)", () => {
+  it("says nobody holds the role when a lookup found no one, rather than an empty list", () => {
+    for (const approvers of [[], null]) {
+      const { unmount } = render(<StepApprovers step={step("PENDING", "FOUND", approvers)} />);
+      expect(screen.getByText(/No Regional Director · AFRICA found\./)).toBeInTheDocument();
+      expect(screen.queryByRole("button")).toBeNull();
+      unmount();
+    }
+  });
+
   it("shows nothing on a decided step, even if approvers came with it", () => {
     for (const status of ["APPROVED", "RETURNED", "CANCELLED"] as StepStatus[]) {
       const { container, unmount } = render(
