@@ -107,8 +107,8 @@ export const ROLE_LABEL: Record<MentionRole, string> = {
   UNKNOWN: "Unknown",
 };
 
-/** Which mentions to show: everyone's, or one side's. */
-export type SideFilter = "ALL" | "CUSTOMER" | "WSO2";
+/** Which mentions to show: everyone's, or one side's (UNKNOWN: the side could not be told from the speaker). */
+export type SideFilter = "ALL" | MentionRole;
 
 export function filterBySide(mentions: readonly TrackerMention[], side: SideFilter): TrackerMention[] {
   return side === "ALL" ? [...mentions] : mentions.filter((m) => m.authorRole === side);
@@ -118,4 +118,11 @@ export function filterBySide(mentions: readonly TrackerMention[], side: SideFilt
 export function filterByKeyword(mentions: readonly TrackerMention[], keyword: string | null): TrackerMention[] {
   if (keyword === null) return [...mentions];
   return mentions.filter((m) => m.keywords.includes(keyword));
+}
+
+/** How many mentions each side has, and how many there are in all, so the counts on the filter add up. */
+export function countBySide(mentions: readonly TrackerMention[]): Record<SideFilter, number> {
+  const counts: Record<SideFilter, number> = { ALL: mentions.length, CUSTOMER: 0, WSO2: 0, UNKNOWN: 0 };
+  for (const m of mentions) counts[m.authorRole] += 1;
+  return counts;
 }

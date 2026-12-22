@@ -42,17 +42,23 @@ import { TRACKERS_PATH } from "@features/sales/util/salesPaths";
 import { formatOffset } from "@features/sales/api/salesTypes";
 import { libraryPath, smartSearchSourceName } from "@features/sales/smartSearch/smartSearchPaths";
 import { isSmartSearchBackendConfigured } from "@config/apiConfig";
-import { useSmartSearchSources } from "@features/sales/smartSearch/api/useSmartSearch";
+import { useSmartSearchSourcesFor } from "@features/sales/smartSearch/api/useSmartSearch";
 import PreviewPanel from "@features/sales/smartSearch/components/PreviewPanel";
 import CheckingChip from "./CheckingChip";
 import MarkedText from "./MarkedText";
 import type { CallTracker, CallTrackers, TrackerMention, TrackerType } from "../types";
 import { useTrackerOpened } from "../api/useTrackers";
-import { topMaterials, type RelatedMaterial } from "../util/relatedMaterials";
-import { filterByKeyword, filterBySide, ROLE_LABEL, type SideFilter } from "../util/trackerText";
+import { mergeMaterials, topMaterials, type RelatedMaterial } from "../util/relatedMaterials";
+import { countBySide, filterByKeyword, filterBySide, ROLE_LABEL, type SideFilter } from "../util/trackerText";
 
 /** Said on a private tracker's chip: what "Private" means to the person reading it. */
 const PRIVATE_HINT = "Only you can see this tracker";
+
+/** The most keywords searched for one tracker's materials, so a tracker with many keywords stays a few searches. */
+const MAX_MATERIAL_KEYWORDS = 4;
+
+/** The rows shown under "From Flight Deck". */
+const MATERIAL_LIMIT = 4;
 
 /** Chip groups on the tab, in this order; a type with no tracker in the call is not shown. */
 const TYPE_GROUPS: readonly { type: TrackerType; label: string }[] = [
@@ -70,8 +76,9 @@ const DOT_COLORS = ["#FF3900", "#7C5CFF", "#2BB3A3", "#F5A524", "#2F5BD3", "#D63
  * type, with its mention count) picks one; its card lists every mention (when, who said it, the
  * line with the keyword marked) with a way to play the recording from that moment, and a link to
  * every call the tracker found in Trackers. Beside it, the Flight Deck items that come up for the
- * picked tracker's keyword, found through the Ask Sales search for the tracker on show only, so
- * opening a call searches once, not for every keyword on it.
+ * picked tracker's keywords, found through the Ask Sales search for the tracker on show only (one
+ * search per keyword that came up, a few at most), so opening a call does not search for every
+ * tracker on it.
  *
  * Matching is by words, not meaning, so the tab says so where nothing came up; a call's mentions
  * arrive soon after its transcript is stored; and a tracker still being checked against past calls
@@ -233,7 +240,14 @@ function TrackerCard({
   const [picked, setKeyword] = useState<string | null>(null);
   // A refresh can drop the picked keyword from the list, so the filter only applies while it is listed.
   const keyword = picked !== null && keywords.some((k) => k.keyword === picked) ? picked : null;
-  const shown = filterBySide(filterByKeyword(mentions, keyword), side);
+  const byKeyword = filterByKeyword(mentions, keyword);
+  // The counts follow the keyword filter, so Everyone is always the sum of the sides shown.
+  const counts = countBySide(byKeyword);
+  // Unknown is offered only when the call has a mention from a speaker whose side could not be told.
+  const hasUnknown = mentions.some((m) => m.authorRole === "UNKNOWN");
+  // After a refresh the Unknown mentions may be gone; the filter then starts over rather than show nothing.
+  const activeSide: SideFilter = side === "UNKNOWN" && !hasUnknown ? "ALL" : side;
+  const shown = filterBySide(byKeyword, activeSide);
 
   return (
     <Paper variant="outlined" component="section" aria-label={`${tracker.name} tracker`} sx={{ overflow: "hidden" }}>
@@ -266,16 +280,25 @@ function TrackerCard({
           <ToggleButtonGroup
             exclusive
             size="small"
-            value={side}
+            value={activeSide}
             onChange={(_, next: SideFilter | null) => {
               if (next !== null) onSide(next);
             }}
             aria-label="Who said it"
             sx={{ "& .MuiToggleButton-root": { textTransform: "none", px: 1.5 } }}
           >
-            <ToggleButton value="ALL">Everyone</ToggleButton>
-            <ToggleButton value="CUSTOMER">{ROLE_LABEL.CUSTOMER}</ToggleButton>
-            <ToggleButton value="WSO2">{ROLE_LABEL.WSO2}</ToggleButton>
+            <ToggleButton value="ALL">Everyone {counts.ALL}</ToggleButton>
+            <ToggleButton value="CUSTOMER">
+              {ROLE_LABEL.CUSTOMER} {counts.CUSTOMER}
+            </ToggleButton>
+            <ToggleButton value="WSO2">
+              {ROLE_LABEL.WSO2} {counts.WSO2}
+            </ToggleButton>
+            {hasUnknown && (
+              <ToggleButton value="UNKNOWN">
+                {ROLE_LABEL.UNKNOWN} {counts.UNKNOWN}
+              </ToggleButton>
+            )}
           </ToggleButtonGroup>
         </Stack>
       </Stack>
@@ -349,7 +372,7 @@ function MentionRow({
       <Stack spacing={1} sx={{ minWidth: 0, flex: 1, alignItems: "flex-start" }}>
         <Chip
           size="small"
-          color={customer ? "warning" : "info"}
+          color={customer ? "warning" : role ? "info" : "default"}
           variant="outlined"
           label={role ? `${role} · ${mention.speaker}` : mention.speaker}
           sx={{ height: 22, fontSize: "0.68rem", fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}
@@ -363,20 +386,31 @@ function MentionRow({
 }
 
 /**
- * "From Flight Deck": the top items of the Ask Sales search for the tracker's keyword, each to
- * preview without leaving the call or to open, and a way on to the full search. The search is for
- * the first keyword that came up, which is the tracker's most telling one as it lists them.
+ * "From Flight Deck": the top items of the Ask Sales search for the tracker's keywords, each to
+ * preview without leaving the call or to open, and a way on to the full search. Every keyword that
+ * came up in the call is searched (the first few, see MAX_MATERIAL_KEYWORDS), as no one of them is
+ * more telling than another, and the results are taken in turn, the best of each keyword first.
+ * A tracker with no keyword listed is searched by its name.
  *
  * Opening a preview counts as opening the item. The preview is a dialog over the page, so the
  * recording and the tab on show are left as they are.
  */
 function RelatedMaterials({ entry }: { entry: CallTracker }) {
   const sourceName = smartSearchSourceName();
-  const keyword = entry.keywords[0]?.keyword ?? entry.tracker.name;
-  const search = useSmartSearchSources(keyword);
+  const searched = [...new Set(entry.keywords.map((k) => k.keyword))].slice(0, MAX_MATERIAL_KEYWORDS);
+  const keywords = searched.length > 0 ? searched : [entry.tracker.name];
+  const searches = useSmartSearchSourcesFor(keywords);
   const [previewing, setPreviewing] = useState<RelatedMaterial | null>(null);
   const reportOpened = useTrackerOpened();
-  const materials = topMaterials(search.data, keyword);
+  const materials = mergeMaterials(
+    searches.map((search, i) => topMaterials(search.data, keywords[i], MATERIAL_LIMIT)),
+    MATERIAL_LIMIT,
+  );
+  const named = keywords.join(", ");
+  // Rows already found are shown while another keyword is still being searched.
+  const isLoading = materials.length === 0 && searches.some((s) => s.isLoading);
+  // A failure only counts when no search answered.
+  const failed = searches.every((s) => s.error);
 
   const preview = (material: RelatedMaterial) => {
     setPreviewing(material);
@@ -409,8 +443,8 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
               From {sourceName}
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              Matched to <b>{keyword}</b>
-              {!search.isLoading && !search.error && materials.length > 0
+              Matched to <b>{named}</b>
+              {materials.length > 0
                 ? ` · ${materials.length} ${materials.length === 1 ? "resource" : "resources"}`
                 : ""}
             </Typography>
@@ -422,19 +456,19 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
             {sourceName} search isn&apos;t connected yet. Set <code>ONE_WSO2_SMART_SEARCH_BACKEND_URL</code> in{" "}
             <code>public/config.js</code> and reload.
           </Typography>
-        ) : search.isLoading ? (
+        ) : isLoading ? (
           <Stack spacing={1}>
             {[0, 1, 2].map((i) => (
               <Skeleton key={i} variant="rounded" height={56} />
             ))}
           </Stack>
-        ) : search.error ? (
+        ) : failed ? (
           <Typography variant="body2" color="text.secondary">
             {sourceName} search is not available right now.
           </Typography>
         ) : materials.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            Nothing found for “{keyword}” in {sourceName}.
+            Nothing found for {keywords.map((k) => `“${k}”`).join(", ")} in {sourceName}.
           </Typography>
         ) : (
           <Stack spacing={1}>
@@ -502,10 +536,15 @@ function RelatedMaterials({ entry }: { entry: CallTracker }) {
         )}
 
         <Typography variant="caption" color="text.secondary">
-          Not the right match?{" "}
-          <Link component={RouterLink} to={libraryPath(keyword)} underline="hover">
-            Search {sourceName} for “{keyword}”
-          </Link>
+          Not the right match? Search {sourceName} for{" "}
+          {keywords.map((k, i) => (
+            <span key={k}>
+              {i > 0 && ", "}
+              <Link component={RouterLink} to={libraryPath(k)} underline="hover">
+                “{k}”
+              </Link>
+            </span>
+          ))}
         </Typography>
       </Stack>
       {previewing && (

@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { SmartSearchResponse, SmartSearchSource } from "@features/sales/smartSearch/api/smartSearchTypes";
-import { topMaterials } from "./relatedMaterials";
+import { mergeMaterials, topMaterials, type RelatedMaterial } from "./relatedMaterials";
 
 const source = (over: Partial<SmartSearchSource>): SmartSearchSource => ({
   content: "",
@@ -141,5 +141,31 @@ describe("topMaterials", () => {
     );
     expect(ref.link).toBe("https://vendor.example/page");
     expect(ref.link).toBe(ref.passage.openUrl);
+  });
+});
+
+describe("mergeMaterials", () => {
+  const row = (key: string): RelatedMaterial => ({ group: { key } }) as unknown as RelatedMaterial;
+  const keys = (rows: RelatedMaterial[]) => rows.map((r) => r.group.key);
+
+  it("is empty with no lists, or only empty ones", () => {
+    expect(mergeMaterials([])).toEqual([]);
+    expect(mergeMaterials([[], []])).toEqual([]);
+  });
+
+  it("takes the best of each list in turn, by rank", () => {
+    const merged = mergeMaterials([[row("a1"), row("a2"), row("a3")], [row("b1"), row("b2")]], 10);
+    expect(keys(merged)).toEqual(["a1", "b1", "a2", "b2", "a3"]);
+  });
+
+  it("leaves out a document an earlier list already gave", () => {
+    const merged = mergeMaterials([[row("x"), row("a2")], [row("x"), row("b2")]], 10);
+    expect(keys(merged)).toEqual(["x", "a2", "b2"]);
+  });
+
+  it("stops at the limit, four by default", () => {
+    const lists = [[row("a1"), row("a2"), row("a3")], [row("b1"), row("b2"), row("b3")]];
+    expect(keys(mergeMaterials(lists))).toEqual(["a1", "b1", "a2", "b2"]);
+    expect(keys(mergeMaterials(lists, 3))).toEqual(["a1", "b1", "a2"]);
   });
 });
