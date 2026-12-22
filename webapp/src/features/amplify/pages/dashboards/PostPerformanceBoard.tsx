@@ -14,13 +14,25 @@
 // specific language governing permissions and limitations
 
 import { useState } from "react";
-import { Box, Link, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@wso2/oxygen-ui";
+import {
+  Box,
+  Link,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from "@wso2/oxygen-ui";
 import { useSearchParams } from "react-router";
 import type { DashboardCampaigns } from "../../api/amplifyTypes";
 import { useDashboardCampaigns } from "../../api/useAmplifyDashboards";
 import type { PersonRef } from "../../api/usePersonLookup";
 import AmplifyShell from "../../components/AmplifyShell";
 import { Block, BoardState, Empty, StatCard } from "../../components/DashboardParts";
+import FilterChips from "../../components/FilterChips";
 import RepostGrid from "../../components/RepostGrid";
 import {
   commentedReposts,
@@ -32,6 +44,7 @@ import {
   updatedStamp,
 } from "../../util/dashboardFormat";
 import CampaignDetailDialog from "./CampaignDetailDialog";
+import { OWN_POSTS_WINDOWS, OwnPostsView, type OwnPostsWindow } from "./OwnPostsBoard";
 import PersonDetailDialog from "./PersonDetailDialog";
 import { isAmplifyPhase3Enabled } from "../../util/phase3";
 
@@ -209,7 +222,44 @@ export function PostPerformanceBoard({
   );
 }
 
-export default function PostPerformancePage() {
+/** The two views of Post Performance; the address keeps it (`?view=own-posts`), so a link opens the same view. */
+export type PostsView = "company" | "own-posts";
+
+export const POSTS_VIEW_PARAM = "view";
+
+const VIEW_SUBTITLES: Record<PostsView, string> = {
+  company: "Which posts people are reposting, and how fast.",
+  "own-posts": "Employees' own posts: how many, by whom, and how they did on LinkedIn.",
+};
+
+/** Company posts | Employees' own posts, as one segmented switch. */
+export function PostsViewSwitch({ value, onChange }: { value: PostsView; onChange: (v: PostsView) => void }) {
+  return (
+    <ToggleButtonGroup
+      exclusive
+      size="small"
+      value={value}
+      onChange={(_, v: PostsView | null) => {
+        if (v !== null) onChange(v);
+      }}
+      aria-label="Posts to show"
+      sx={{
+        bgcolor: "background.paper",
+        "& .MuiToggleButton-root": { px: 1.75, py: 0.6, fontWeight: 600, fontSize: 13, textTransform: "none" },
+        "& .MuiToggleButton-root.Mui-selected, & .MuiToggleButton-root.Mui-selected:hover": {
+          bgcolor: "text.primary",
+          color: "background.paper",
+        },
+      }}
+    >
+      <ToggleButton value="company">Company posts</ToggleButton>
+      <ToggleButton value="own-posts">Employees&apos; own posts</ToggleButton>
+    </ToggleButtonGroup>
+  );
+}
+
+/** The company posts view: GET /dashboards/campaigns, with the post and person popups (`?campaignId=` opens one). */
+function CompanyPostsView() {
   const [params, setParams] = useSearchParams();
   const campaignId = params.get("campaignId") ?? undefined;
   // Popup state lives here, not in the board: picking another post swaps the data under the board. A link with
@@ -218,29 +268,50 @@ export default function PostPerformancePage() {
   const [person, setPerson] = useState<PersonRef | null>(null);
   const q = useDashboardCampaigns(campaignId);
   return (
-    <AmplifyShell title="Post Performance" subtitle="Which posts people are reposting, and how fast.">
-      <BoardState queries={[q]}>
-        {q.data && (
-          <PostPerformanceBoard
-            data={q.data}
-            onSelect={(id) => {
-              setParams({ campaignId: id }, { replace: true });
-              setDetailOpen(true);
-            }}
-            detailOpen={detailOpen}
-            loading={q.isPlaceholderData}
-            person={person}
-            onPerson={(p) => {
-              setDetailOpen(false);
-              setPerson(p);
-            }}
-            onClose={() => {
-              setDetailOpen(false);
-              setPerson(null);
-            }}
-          />
-        )}
-      </BoardState>
+    <BoardState queries={[q]}>
+      {q.data && (
+        <PostPerformanceBoard
+          data={q.data}
+          onSelect={(id) => {
+            setParams({ campaignId: id }, { replace: true });
+            setDetailOpen(true);
+          }}
+          detailOpen={detailOpen}
+          loading={q.isPlaceholderData}
+          person={person}
+          onPerson={(p) => {
+            setDetailOpen(false);
+            setPerson(p);
+          }}
+          onClose={() => {
+            setDetailOpen(false);
+            setPerson(null);
+          }}
+        />
+      )}
+    </BoardState>
+  );
+}
+
+/**
+ * Post Performance: company posts (reposts per post and by category) or employees' own posts, switched at the top.
+ * The own-posts view adds its period beside the switch; the old Own Posts address redirects here.
+ */
+export default function PostPerformancePage() {
+  const [params, setParams] = useSearchParams();
+  const view: PostsView = params.get(POSTS_VIEW_PARAM) === "own-posts" ? "own-posts" : "company";
+  const [days, setDays] = useState<OwnPostsWindow>("30");
+  return (
+    <AmplifyShell title="Post Performance" subtitle={VIEW_SUBTITLES[view]}>
+      {/* Outside the views' load states: after a failed load the switches stay, so another view is one click away. */}
+      <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1.5, mb: 2 }}>
+        <PostsViewSwitch
+          value={view}
+          onChange={(v) => setParams(v === "own-posts" ? { [POSTS_VIEW_PARAM]: v } : {}, { replace: true })}
+        />
+        {view === "own-posts" && <FilterChips options={OWN_POSTS_WINDOWS} value={days} onChange={setDays} ariaLabel="Period" />}
+      </Box>
+      {view === "own-posts" ? <OwnPostsView days={days} /> : <CompanyPostsView />}
     </AmplifyShell>
   );
 }

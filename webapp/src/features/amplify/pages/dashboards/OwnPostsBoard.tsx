@@ -17,7 +17,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   Box,
-  Link,
+  Chip,
+  IconButton,
   Table,
   TableBody,
   TableCell,
@@ -26,32 +27,35 @@ import {
   TableRow,
   TableSortLabel,
   TextField,
+  Tooltip,
   Typography,
 } from "@wso2/oxygen-ui";
 import { SearchIcon } from "@wso2/oxygen-ui-icons-react";
+import { LinkedinIcon } from "@components/icons/LinkedinIcon";
 import type { DashboardOwnPost, DashboardOwnPosts } from "../../api/amplifyTypes";
 import { useDashboardOwnPosts, useOwnPostsExport } from "../../api/useAmplifyDashboards";
 import { useAmplifyGrant } from "../../api/useAmplifyEditorAccess";
-import AmplifyShell from "../../components/AmplifyShell";
 import CsvDownloadButton from "../../components/CsvDownloadButton";
 import { Block, BoardState, Empty, StatCard } from "../../components/DashboardParts";
 import FilterChips from "../../components/FilterChips";
-import { localShortDate, num, updatedStamp } from "../../util/dashboardFormat";
+import PersonLink from "../../components/PersonLink";
+import { compactNum, localShortDate, num, updatedStamp } from "../../util/dashboardFormat";
 import { isAllowedLink } from "../../util/linkedinPost";
 
-/** The periods the board offers, in days. */
+/** The periods the view offers, in days. */
 export const OWN_POSTS_WINDOWS = [
   { value: "30", label: "30 days" },
   { value: "90", label: "90 days" },
   { value: "365", label: "12 months" },
 ] as const;
 
-type WindowValue = (typeof OWN_POSTS_WINDOWS)[number]["value"];
+export type OwnPostsWindow = (typeof OWN_POSTS_WINDOWS)[number]["value"];
 
 const PAGE_SIZE = 20;
 
 type MetricKey = "reactions" | "comments" | "reshares" | "impressions" | "membersReached";
-type SortKey = "name" | "publishedAt" | "category" | "points" | MetricKey;
+type SortKey = "name" | "publishedAt" | "category" | "status" | "points" | MetricKey;
+type StatusFilter = "all" | "ACTIVE" | "REMOVED";
 
 const METRIC_COLUMNS: readonly { key: MetricKey; label: string }[] = [
   { key: "reactions", label: "Reactions" },
@@ -61,6 +65,9 @@ const METRIC_COLUMNS: readonly { key: MetricKey; label: string }[] = [
   { key: "membersReached", label: "Reached" },
 ];
 
+/** Why a post shows Removed: the API says only that it is, not which of the two happened. */
+export const REMOVED_HINT = "Taken off by the PO team, or deleted on LinkedIn. Its points were taken back.";
+
 /** A post's LinkedIn count, or -1 when it wasn't measured (the sort keeps those last). */
 const metric = (p: DashboardOwnPost, key: MetricKey) => (p.metrics ? p.metrics[key] : -1);
 
@@ -69,9 +76,20 @@ export function ownPostsFileName(windowDays: number, asOf: string): string {
   return `amplify-own-posts-${windowDays}d-${asOf.slice(0, 10)}.csv`;
 }
 
+/** Live or Removed, as a chip; Removed explains itself on hover and focus. */
+function StatusChip({ status }: { status: DashboardOwnPost["status"] }) {
+  if (status === "ACTIVE") return <Chip size="small" color="success" variant="outlined" label="Live" />;
+  return (
+    <Tooltip title={REMOVED_HINT} describeChild>
+      <Chip size="small" variant="outlined" label="Removed" tabIndex={0} />
+    </Tooltip>
+  );
+}
+
 /**
- * The Own Posts board for `data.windowDays` days: totals, then every employee's own post with its points and
- * LinkedIn's counts (for authors who turned Reach on; "–" otherwise), searchable and sortable.
+ * Employees' own posts for `data.windowDays` days: four totals, then every post with its status, points and LinkedIn's
+ * counts. Columns nobody has (category, LinkedIn's counts) are left out; a post without a reading shows one "Reach
+ * off" cell instead of five dashes. Searchable, sortable, and filterable by status when anything was removed.
  */
 export function OwnPostsBoard({
   data,
@@ -82,18 +100,25 @@ export function OwnPostsBoard({
 }) {
   const t = data.totals;
   const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "publishedAt", desc: true });
   const [page, setPage] = useState(0);
 
+  const showCategory = data.items.some((p) => p.categoryLabel);
+  const showMetrics = data.items.some((p) => p.metrics);
+  const removed = data.items.filter((p) => p.status === "REMOVED").length;
+
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const hits = q
-      ? data.items.filter((p) => p.name.toLowerCase().includes(q) || (p.categoryLabel ?? "").toLowerCase().includes(q))
-      : data.items;
+    const hits = data.items.filter(
+      (p) =>
+        (status === "all" || p.status === status) &&
+        (!q || p.name.toLowerCase().includes(q) || (p.categoryLabel ?? "").toLowerCase().includes(q)),
+    );
     const byName = (a: DashboardOwnPost, b: DashboardOwnPost) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
     return [...hits].sort((a, b) => {
       const k = sort.key;
-      if (k !== "name" && k !== "publishedAt" && k !== "category" && k !== "points") {
+      if (k !== "name" && k !== "publishedAt" && k !== "category" && k !== "status" && k !== "points") {
         const unmeasured = Number(a.metrics == null) - Number(b.metrics == null);
         if (unmeasured !== 0) return unmeasured;
       }
@@ -104,16 +129,19 @@ export function OwnPostsBoard({
             ? (Date.parse(a.publishedAt) || 0) - (Date.parse(b.publishedAt) || 0)
             : k === "category"
               ? (a.categoryLabel ?? "").localeCompare(b.categoryLabel ?? "")
-              : k === "points"
-                ? a.points - b.points
-                : metric(a, k) - metric(b, k);
+              : k === "status"
+                ? a.status.localeCompare(b.status)
+                : k === "points"
+                  ? a.points - b.points
+                  : metric(a, k) - metric(b, k);
       return (sort.desc ? -c : c) || byName(a, b);
     });
-  }, [data.items, query, sort]);
+  }, [data.items, query, status, sort]);
 
   const lastPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
   const at = Math.min(page, lastPage);
   const shown = rows.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
+  const columns = 5 + (showCategory ? 1 : 0) + (showMetrics ? METRIC_COLUMNS.length : 0);
 
   const header = (key: SortKey, label: string, align: "left" | "right" = "left") => (
     <TableCell key={key} align={align} sortDirection={sort.key === key ? (sort.desc ? "desc" : "asc") : false} sx={{ whiteSpace: "nowrap" }}>
@@ -121,7 +149,7 @@ export function OwnPostsBoard({
         active={sort.key === key}
         direction={sort.key === key && !sort.desc ? "asc" : "desc"}
         onClick={() => {
-          setSort((s) => ({ key, desc: s.key === key ? !s.desc : key !== "name" && key !== "category" }));
+          setSort((s) => ({ key, desc: s.key === key ? !s.desc : key !== "name" && key !== "category" && key !== "status" }));
           setPage(0);
         }}
       >
@@ -135,14 +163,23 @@ export function OwnPostsBoard({
       <Typography variant="caption" color="text.secondary">
         {updatedStamp(data.asOf)} · last {data.windowDays} days
       </Typography>
-      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 2 }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" }, gap: 2 }}>
         <StatCard label="Own posts" value={num(t.ownPosts)} detail={`by ${num(t.authors)} ${t.authors === 1 ? "person" : "people"}`} />
-        <StatCard label="Points" value={num(t.points)} />
-        <StatCard label="Reactions" value={num(t.reactions)} detail={`on ${num(t.measured)} measured ${t.measured === 1 ? "post" : "posts"}`} />
-        <StatCard label="Comments" value={num(t.comments)} />
-        <StatCard label="Reshares" value={num(t.reshares)} />
-        <StatCard label="Impressions" value={num(t.impressions)} />
-        <StatCard label="Members reached" value={num(t.membersReached)} detail="Approximate" />
+        <StatCard label="Points" value={num(t.points)} detail={removed ? `after ${num(removed)} removed` : "Earned by these posts"} />
+        <StatCard
+          label="Engagement"
+          value={t.measured ? `${num(t.reactions)} reactions` : "–"}
+          detail={
+            t.measured
+              ? `${num(t.comments)} comments · ${num(t.reshares)} reshares, on ${num(t.measured)} measured ${t.measured === 1 ? "post" : "posts"}`
+              : "No author has turned on Reach yet"
+          }
+        />
+        <StatCard
+          label="Reach"
+          value={t.measured ? compactNum(t.impressions) : "–"}
+          detail={t.measured ? `impressions · about ${num(t.membersReached)} members reached` : "Counted for Reach-connected authors"}
+        />
       </Box>
       <Block
         title="Every own post"
@@ -156,7 +193,7 @@ export function OwnPostsBoard({
                   setQuery(e.target.value);
                   setPage(0);
                 }}
-                placeholder="Search by name or category"
+                placeholder={showCategory ? "Search by author or category" : "Search by author"}
                 inputProps={{ "aria-label": "Search own posts" }}
                 InputProps={{ startAdornment: <SearchIcon size={16} style={{ marginRight: 6 }} aria-hidden="true" /> }}
                 sx={{ minWidth: { xs: "100%", sm: 240 } }}
@@ -170,57 +207,91 @@ export function OwnPostsBoard({
           <Empty>No own posts in this period yet.</Empty>
         ) : (
           <>
+            {removed > 0 && (
+              <Box sx={{ mb: 1.5 }}>
+                <FilterChips
+                  ariaLabel="Filter by status"
+                  value={status}
+                  onChange={(v) => {
+                    setStatus(v);
+                    setPage(0);
+                  }}
+                  options={[
+                    { value: "all", label: "All", count: data.items.length },
+                    { value: "ACTIVE", label: "Live", count: data.items.length - removed },
+                    { value: "REMOVED", label: "Removed", count: removed },
+                  ]}
+                />
+              </Box>
+            )}
             <Box sx={{ overflowX: "auto" }}>
               <Table size="small" aria-label="Own posts" stickyHeader>
                 <TableHead>
                   <TableRow>
                     {header("name", "Author")}
                     {header("publishedAt", "Posted")}
-                    {header("category", "Category")}
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>Post</TableCell>
+                    {showCategory && header("category", "Category")}
+                    {header("status", "Status")}
                     {header("points", "Points", "right")}
-                    {METRIC_COLUMNS.map((c) => header(c.key, c.label, "right"))}
+                    {showMetrics && METRIC_COLUMNS.map((c) => header(c.key, c.label, "right"))}
+                    <TableCell>
+                      <Box component="span" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
+                        Post
+                      </Box>
+                    </TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {shown.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={10}>
+                      <TableCell colSpan={columns}>
                         <Typography variant="body2" color="text.secondary">
-                          Nothing matches “{query.trim()}”.
+                          {query.trim() ? `Nothing matches “${query.trim()}”.` : "No posts with this status."}
                         </Typography>
                       </TableCell>
                     </TableRow>
                   ) : (
                     shown.map((p) => (
-                      <TableRow key={p.reference}>
-                        <TableCell>
-                          {p.name}
-                          {p.status === "REMOVED" && (
-                            <Typography variant="caption" color="text.secondary" component="div">
-                              Removed
-                            </Typography>
-                          )}
+                      <TableRow key={p.reference} hover sx={p.status === "REMOVED" ? { "& td": { color: "text.secondary" } } : undefined}>
+                        <TableCell sx={{ fontWeight: 600 }}>
+                          <PersonLink person={{ employeeId: p.employeeId, displayName: p.name }}>{p.name}</PersonLink>
                         </TableCell>
                         <TableCell sx={{ whiteSpace: "nowrap", color: "text.secondary" }}>{localShortDate(p.publishedAt)}</TableCell>
-                        <TableCell>{p.categoryLabel ?? "–"}</TableCell>
+                        {showCategory && <TableCell>{p.categoryLabel ?? ""}</TableCell>}
                         <TableCell>
-                          {p.linkedinUrl && isAllowedLink(p.linkedinUrl) ? (
-                            <Link href={p.linkedinUrl} target="_blank" rel="noopener noreferrer" aria-label={`${p.name}'s post on LinkedIn`}>
-                              Open
-                            </Link>
-                          ) : (
-                            "–"
-                          )}
+                          <StatusChip status={p.status} />
                         </TableCell>
                         <TableCell align="right" sx={{ fontWeight: 700 }}>
                           {num(p.points)}
                         </TableCell>
-                        {METRIC_COLUMNS.map((c) => (
-                          <TableCell key={c.key} align="right">
-                            {p.metrics ? num(p.metrics[c.key]) : <span aria-label="Not measured">–</span>}
-                          </TableCell>
-                        ))}
+                        {showMetrics &&
+                          (p.metrics ? (
+                            METRIC_COLUMNS.map((c) => (
+                              <TableCell key={c.key} align="right">
+                                {num(p.metrics![c.key])}
+                              </TableCell>
+                            ))
+                          ) : (
+                            <TableCell colSpan={METRIC_COLUMNS.length} align="center" aria-label="Not measured" sx={{ color: "text.disabled", fontStyle: "italic" }}>
+                              Reach off
+                            </TableCell>
+                          ))}
+                        <TableCell align="right" sx={{ width: 48 }}>
+                          {p.linkedinUrl && isAllowedLink(p.linkedinUrl) && (
+                            <Tooltip title="Open on LinkedIn">
+                              <IconButton
+                                size="small"
+                                component="a"
+                                href={p.linkedinUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`${p.name}'s post on LinkedIn`}
+                              >
+                                <LinkedinIcon size={16} />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))
                   )}
@@ -238,7 +309,9 @@ export function OwnPostsBoard({
               />
             )}
             <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
-              LinkedIn&apos;s latest counts, for authors who turned on Reach; “–” means not measured.
+              {showMetrics
+                ? "LinkedIn's latest counts, for authors who turned on Reach. “Reach off”: the author hasn't, so LinkedIn's counts aren't read."
+                : "LinkedIn's counts appear here once an author turns on Reach."}
             </Typography>
           </>
         )}
@@ -253,26 +326,22 @@ function OwnPostsDownload({ windowDays, asOf }: { windowDays: number; asOf: stri
   return <CsvDownloadButton fetchCsv={() => exportCsv(windowDays)} fileName={ownPostsFileName(windowDays, asOf)} />;
 }
 
-/** The Own Posts page: the period switch, GET /dashboards/own-posts, and the board or its loading and error states. */
-export default function OwnPostsPage() {
-  const [days, setDays] = useState<WindowValue>("30");
+/**
+ * Post Performance's "Employees' own posts" view: GET /dashboards/own-posts for `days`, and the board or its loading
+ * and error states. The period switch belongs to the page, so it stays when a period fails to load.
+ */
+export function OwnPostsView({ days }: { days: OwnPostsWindow }) {
   const q = useDashboardOwnPosts(Number(days));
   const canExport = useAmplifyGrant("CAN_EXPORT");
   const exporter = canExport.hasAccess && !canExport.isResolving;
   return (
-    <AmplifyShell title="Own Posts" subtitle="Employees' own posts about WSO2: how many, by whom, and how they did on LinkedIn.">
-      {/* Outside BoardState: after a failed period the switch stays, so a working period is one click away. */}
-      <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 1.5 }}>
-        <FilterChips options={OWN_POSTS_WINDOWS} value={days} onChange={setDays} ariaLabel="Period" />
-      </Box>
-      <BoardState queries={[q]}>
-        {q.data && (
-          <OwnPostsBoard
-            data={q.data}
-            download={exporter ? <OwnPostsDownload windowDays={q.data.windowDays} asOf={q.data.asOf} /> : undefined}
-          />
-        )}
-      </BoardState>
-    </AmplifyShell>
+    <BoardState queries={[q]}>
+      {q.data && (
+        <OwnPostsBoard
+          data={q.data}
+          download={exporter ? <OwnPostsDownload windowDays={q.data.windowDays} asOf={q.data.asOf} /> : undefined}
+        />
+      )}
+    </BoardState>
   );
 }

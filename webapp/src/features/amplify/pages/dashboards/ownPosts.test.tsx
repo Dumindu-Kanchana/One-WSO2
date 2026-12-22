@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   days: [] as number[],
   failDays: null as number | null,
   refetch: vi.fn(),
+  campaigns: 0,
 }));
 
 const post = (i: number, over: Partial<DashboardOwnPost> = {}): DashboardOwnPost => ({
@@ -62,14 +63,40 @@ vi.mock("../../api/useAmplifyDashboards", () => ({
     return { data: { ...board, windowDays: days }, isPending: false, isError: false, isFetching: false, error: null, refetch: vi.fn() };
   },
   useOwnPostsExport: () => h.exportCsv,
+  useDashboardCampaigns: () => {
+    h.campaigns += 1;
+    return { data: undefined, isPending: true, isError: false, isFetching: true, error: null, refetch: vi.fn() };
+  },
 }));
 vi.mock("../../api/useAmplifyEditorAccess", () => ({
   useAmplifyGrant: () => ({ hasAccess: h.canExport, isResolving: false, retry: vi.fn() }),
+  useAmplifyDashboardAccess: () => ({ hasAccess: true, isResolving: false, retry: vi.fn() }),
+}));
+vi.mock("./PersonDetailDialog", () => ({
+  default: ({ person }: { person: { displayName?: string } }) => <div role="dialog">{person.displayName}</div>,
 }));
 vi.mock("../../util/saveFile", () => ({ saveFile: h.saveFile }));
 vi.mock("../../components/AmplifyShell", () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 
-import OwnPostsPage, { ownPostsFileName } from "./OwnPostsBoard";
+import { MemoryRouter, useLocation } from "react-router";
+import { OwnPostsBoard, ownPostsFileName, REMOVED_HINT } from "./OwnPostsBoard";
+import PostPerformancePage from "./PostPerformanceBoard";
+
+/** Where the page's address is now, so a test can see the view switch write it. */
+function Where() {
+  return <output data-testid="where">{useLocation().search}</output>;
+}
+const search = () => screen.getByTestId("where").textContent;
+
+/** Post Performance opened on its own-posts view, the way the old Own Posts address now lands. */
+function OwnPostsPage({ at = "/amplify/dashboards/posts?view=own-posts" }: { at?: string }) {
+  return (
+    <MemoryRouter initialEntries={[at]}>
+      <PostPerformancePage />
+      <Where />
+    </MemoryRouter>
+  );
+}
 
 const table = () => screen.getByRole("table", { name: "Own posts" });
 const bodyRows = () => Array.from(table().querySelectorAll<HTMLElement>("tbody tr"));
@@ -83,14 +110,16 @@ describe("Own Posts board", () => {
     h.days.length = 0;
   });
 
-  it("shows the totals and one row per post, newest first, '–' where not measured", () => {
+  it("shows the totals and one row per post, newest first, one 'Reach off' cell where not measured", () => {
     render(<OwnPostsPage />);
     expect(screen.getByRole("region", { name: "Own posts" }).textContent).toContain("3");
-    expect(screen.getByRole("region", { name: "Reactions" }).textContent).toContain("on 2 measured posts");
-    expect(screen.getByRole("region", { name: "Members reached" }).textContent).toContain("120");
+    expect(screen.getByRole("region", { name: "Engagement" }).textContent).toContain("on 2 measured posts");
+    expect(screen.getByRole("region", { name: "Reach" }).textContent).toContain("about 120 members reached");
     expect(names()).toEqual(["Author 3", "Author 2", "Author 1"]);
     expect(bodyRows().map((r) => r.querySelectorAll("td")[1].textContent)).toEqual(["Dec 13", "Dec 12", "Dec 11"]);
-    expect(within(bodyRows()[0]).getAllByLabelText("Not measured")).toHaveLength(5);
+    expect(within(bodyRows()[0]).getAllByLabelText("Not measured")).toHaveLength(1);
+    expect(bodyRows()[0].textContent).toContain("Reach off");
+    expect(bodyRows()[0].textContent).toContain("Live");
     // Only LinkedIn links are offered.
     expect(within(bodyRows()[0]).queryByRole("link")).toBeNull();
     expect(within(bodyRows()[2]).getByRole("link", { name: "Author 1's post on LinkedIn" })).toBeTruthy();
@@ -100,9 +129,9 @@ describe("Own Posts board", () => {
     render(<OwnPostsPage />);
     const reactions = () => bodyRows().map((r) => r.querySelectorAll("td")[5].textContent);
     fireEvent.click(within(table()).getByRole("button", { name: "Reactions" }));
-    expect(reactions()).toEqual(["5", "2", "–"]);
+    expect(reactions()).toEqual(["5", "2", "Reach off"]);
     fireEvent.click(within(table()).getByRole("button", { name: "Reactions" }));
-    expect(reactions()).toEqual(["2", "5", "–"]);
+    expect(reactions()).toEqual(["2", "5", "Reach off"]);
   });
 
   it("sorts by author A to Z first, then Z to A", () => {
@@ -174,5 +203,61 @@ describe("Own Posts board", () => {
     h.canExport = false;
     render(<OwnPostsPage />);
     expect(screen.queryByRole("button", { name: "Download CSV" })).toBeNull();
+  });
+
+  it("switches between company posts and own posts, keeping the view in the address", () => {
+    render(<OwnPostsPage at="/amplify/dashboards/posts" />);
+    expect(screen.queryByRole("table", { name: "Own posts" })).toBeNull();
+    expect(h.campaigns).toBeGreaterThan(0);
+    expect(screen.queryByRole("group", { name: "Period" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Employees' own posts" }));
+    expect(search()).toBe("?view=own-posts");
+    expect(table()).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Period" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Company posts" }));
+    expect(search()).toBe("");
+    expect(screen.queryByRole("table", { name: "Own posts" })).toBeNull();
+  });
+
+  it("leaves out the category and LinkedIn columns when no post has them", () => {
+    const bare = { ...board, totals: { ...board.totals, measured: 0 }, items: board.items.map((p) => ({ ...p, categoryLabel: null, metrics: null })) };
+    render(
+      <MemoryRouter>
+        <OwnPostsBoard data={bare} />
+      </MemoryRouter>,
+    );
+    const heads = Array.from(table().querySelectorAll("thead th")).map((th) => th.textContent);
+    expect(heads).toEqual(["Author", "Posted", "Status", "Points", "Post"]);
+    expect(screen.getByRole("region", { name: "Reach" }).textContent).toContain("–");
+    expect(screen.getByRole("textbox", { name: "Search own posts" }).getAttribute("placeholder")).toBe("Search by author");
+  });
+
+  it("marks removed posts, explains why, and filters by status", () => {
+    const mixed = { ...board, items: [...board.items, post(4, { name: "Author 4", status: "REMOVED", points: 0 })] };
+    render(
+      <MemoryRouter>
+        <OwnPostsBoard data={mixed} />
+      </MemoryRouter>,
+    );
+    const chip = within(bodyRows()[0]).getByText("Removed");
+    expect(chip.closest("[aria-describedby]") ?? chip.closest("[aria-label]")).toBeTruthy();
+    expect(REMOVED_HINT).toContain("PO team");
+    expect(screen.getByRole("region", { name: "Points" }).textContent).toContain("after 1 removed");
+    const filter = screen.getByRole("group", { name: "Filter by status" });
+    fireEvent.click(within(filter).getByRole("button", { name: /^Removed/ }));
+    expect(names()).toEqual(["Author 4"]);
+    fireEvent.click(within(filter).getByRole("button", { name: /^Live/ }));
+    expect(names()).toEqual(["Author 3", "Author 2", "Author 1"]);
+  });
+
+  it("opens the author's popup from their name", () => {
+    render(<OwnPostsPage />);
+    fireEvent.click(within(bodyRows()[1]).getByRole("button", { name: "Author 2" }));
+    expect(screen.getByRole("dialog").textContent).toBe("Author 2");
+  });
+
+  it("hides the status filter when nothing was removed", () => {
+    render(<OwnPostsPage />);
+    expect(screen.queryByRole("group", { name: "Filter by status" })).toBeNull();
   });
 });
