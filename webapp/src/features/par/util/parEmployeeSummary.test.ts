@@ -15,7 +15,7 @@
 // under the License.
 
 import { describe, expect, it } from "vitest";
-import { completedOn, formatClockTime, formatSummaryDate, sharedByEmail } from "./parEmployeeSummary";
+import { completedOn, formatClockTime, formatSummaryDate, newestCycleFirst, sharedByEmail } from "./parEmployeeSummary";
 import type { ParEmployeeSummary } from "../api/types";
 
 const shared: ParEmployeeSummary = {
@@ -75,5 +75,17 @@ describe("sharedByEmail", () => {
 
   it("is the lead when the PAR doesn't say who shared it", () => {
     expect(sharedByEmail({ ...shared, parSharedBy: null })).toBe("lead@example.com");
+  });
+});
+
+describe("newestCycleFirst", () => {
+  it("puts the newest cycle first without changing the list it was given", () => {
+    const given = [
+      { ...shared, parCycleId: 3 },
+      { ...shared, parCycleId: 9 },
+      { ...shared, parCycleId: 5 },
+    ];
+    expect(newestCycleFirst(given).map((s) => s.parCycleId)).toEqual([9, 5, 3]);
+    expect(given.map((s) => s.parCycleId)).toEqual([3, 9, 5]);
   });
 });

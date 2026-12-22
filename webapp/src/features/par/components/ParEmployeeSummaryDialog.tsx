@@ -40,7 +40,14 @@ import { useLeaveEmployees } from "@features/leave/api/useLeaveData";
 import { employeeDisplayName } from "@features/leave/util/employeeName";
 import { useEmployeeThumbnails } from "../api/useEmployeeThumbnails";
 import { useParEmployeeSummary } from "../api/useParAdmin";
-import { completedOn, formatClockTime, formatSummaryDate, sharedByEmail } from "../util/parEmployeeSummary";
+import {
+  completedOn,
+  formatClockTime,
+  formatSummaryDate,
+  newestCycleFirst,
+  SHARED_BY_SYSTEM,
+  sharedByEmail,
+} from "../util/parEmployeeSummary";
 import ParEmptyState from "./ParEmptyState";
 import ParPersonAvatar from "./ParPersonAvatar";
 import type { ParEmployeeSummary } from "../api/types";
@@ -110,7 +117,7 @@ export default function ParEmployeeSummaryDialog({
             </Stack>
           )}
           {summary.isSuccess &&
-            summary.data.map((cycle) => (
+            newestCycleFirst(summary.data).map((cycle) => (
               <ParEmployeeSummaryCycle key={cycle.parCycleId} cycle={cycle} nameOf={nameOf} thumbnailOf={thumbnailOf} />
             ))}
         </Stack>
@@ -130,7 +137,9 @@ function ParEmployeeSummaryCycle({
 }) {
   const completed = completedOn(cycle);
   const sharer = sharedByEmail(cycle);
-  const sharerName = sharer ? nameOf(sharer) : "Not Available";
+  // A rating the system gave after a missed deadline names no person, so no photo either.
+  const bySystem = sharer === SHARED_BY_SYSTEM;
+  const sharerName = bySystem ? "Auto-assigned (deadline missed)" : sharer ? nameOf(sharer) : "Not Available";
 
   return (
     <Card variant="outlined" sx={{ p: 2 }}>
@@ -159,7 +168,7 @@ function ParEmployeeSummaryCycle({
             <Box sx={{ color: "primary.main", display: "flex" }}>
               <Share2Icon size={18} />
             </Box>
-            {sharer && (
+            {sharer && !bySystem && (
               <ParPersonAvatar src={thumbnailOf(sharer)} sx={{ width: 32, height: 32 }}>
                 {sharerName.charAt(0).toUpperCase()}
               </ParPersonAvatar>

@@ -15,7 +15,7 @@
 // under the License.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import type { ParEmployeeSummary } from "../api/types";
 
 type SummaryQuery = {
@@ -96,15 +96,27 @@ const closedCycle: ParEmployeeSummary = {
   parUpdatedOn: "2026-03-05 14:30:00.000000",
 };
 
-function renderDialog() {
+function renderDialog(open = true) {
   render(
-    <ParEmployeeSummaryDialog open onClose={vi.fn()} employeeEmail="emma@example.com" employeeName="Emma Employee" />,
+    <ParEmployeeSummaryDialog
+      open={open}
+      onClose={vi.fn()}
+      employeeEmail="emma@example.com"
+      employeeName="Emma Employee"
+    />,
   );
 }
+
+const cardOf = (cycleName: string) => screen.getByText(cycleName).closest(".MuiCard-root") as HTMLElement;
 
 describe("ParEmployeeSummaryDialog", () => {
   beforeEach(() => {
     summaryQuery = succeeded([openCycle, closedCycle]);
+  });
+
+  it("asks for nothing while closed", () => {
+    renderDialog(false);
+    expect(askedFor).toEqual({ email: "emma@example.com", enabled: false });
   });
 
   it("asks for the employee's summary while open", () => {
@@ -119,7 +131,8 @@ describe("ParEmployeeSummaryDialog", () => {
     renderDialog();
     const names = screen.getAllByText(/^2026 H[12]$/).map((n) => n.textContent);
     expect(names).toEqual(["2026 H2", "2026 H1"]);
-    expect(screen.getAllByText("Active")).toHaveLength(1);
+    expect(within(cardOf("2026 H2")).getByText("Active")).toBeTruthy();
+    expect(within(cardOf("2026 H1")).queryByText("Active")).toBeNull();
     expect(screen.getByText(/Jul 1, 2026/)).toBeTruthy();
     expect(screen.getByText(/Dec 31, 2026/)).toBeTruthy();
 
@@ -127,6 +140,20 @@ describe("ParEmployeeSummaryDialog", () => {
     expect(screen.getByText("Completed on: Mar 5, 2026, 02:30 PM")).toBeTruthy();
     expect(screen.getByText("PAR Shared By")).toBeTruthy();
     expect(screen.getByText("Asha Admin")).toBeTruthy();
+  });
+
+  it("lists the newest cycle first whatever order the backend sends", () => {
+    summaryQuery = succeeded([closedCycle, openCycle]);
+    renderDialog();
+    expect(screen.getAllByText(/^2026 H[12]$/).map((n) => n.textContent)).toEqual(["2026 H2", "2026 H1"]);
+  });
+
+  it("names no person, and shows no photo, for a rating the system gave after a missed deadline", () => {
+    summaryQuery = succeeded([{ ...closedCycle, parSharedBy: "SYSTEM" }]);
+    renderDialog();
+    expect(within(cardOf("2026 H1")).getByText("Auto-assigned (deadline missed)")).toBeTruthy();
+    expect(screen.queryByText("SYSTEM")).toBeNull();
+    expect(within(cardOf("2026 H1")).queryByText("A")).toBeNull();
   });
 
   it("names the lead when a shared PAR doesn't say who shared it", () => {

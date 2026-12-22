@@ -48,6 +48,14 @@ export function formatClockTime(value: string): string {
   return `${formatSummaryDate(day)}, ${String(hour % 12 || 12).padStart(2, "0")}:${minutes} ${hour < 12 ? "AM" : "PM"}`;
 }
 
+/** Who shared a PAR the system rated after a missed deadline. */
+export const SHARED_BY_SYSTEM = "SYSTEM";
+
+/** An employee's PARs, newest cycle first. */
+export function newestCycleFirst(summaries: ParEmployeeSummary[]): ParEmployeeSummary[] {
+  return [...summaries].sort((a, b) => b.parCycleId - a.parCycleId);
+}
+
 /** Who the summary names as having shared a PAR: whoever shared it, or the lead when the PAR doesn't say. */
 export function sharedByEmail(summary: ParEmployeeSummary): string | undefined {
   return summary.parSharedBy || summary.parLeadEmail || undefined;
