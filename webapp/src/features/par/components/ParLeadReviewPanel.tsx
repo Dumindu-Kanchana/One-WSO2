@@ -245,7 +245,8 @@ export default function ParLeadReviewPanel({
   const leadLate = !isAdminView && !shared && deadlinePassed && !hardDeadlinePassed;
   const specialRatingClosed =
     !isAdminView && Boolean(cycle.parSpecialRatingDeadline) && isDeadlinePassed(cycle.parSpecialRatingDeadline!);
-  const readOnly = isAdminView ? !adminForceEdit : shared || editingClosed;
+  // A PAR admin's unlocked editing ends too once the cycle is closed, as when it's closed while they're editing.
+  const readOnly = isAdminView ? !adminForceEdit || editingClosed : shared || editingClosed;
   const savedLeadComment = decodeParComment(parRatingData?.parLeadComment);
   const savedAdminComment = decodeParComment(parRatingData?.parAdminComment);
 

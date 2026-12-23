@@ -978,6 +978,20 @@ describe("ParLeadReviewPanel: Admin View saves", () => {
     expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
   });
 
+  it("locks an admin's unlocked editing when the cycle is closed meanwhile", async () => {
+    const view = showAsAdmin({ parRating: "Successful", parLeadComment: encodeParComment("<p>Lead</p>") });
+    fireEvent.click(screen.getByRole("button", { name: "edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("combobox", { name: "Rating" });
+    // Another PAR admin closes the cycle, and a refetch brings it in.
+    view.rerender(
+      <ParLeadReviewPanel cycle={{ ...cycle, parCycleStatus: "CLOSED" } as ParCycle} employeeEmail="alex@example.com" isAdminView />,
+    );
+    expect(screen.queryByRole("combobox", { name: "Rating" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "edit" })).not.toBeInTheDocument();
+  });
+
   it("can't be edited once the cycle is closed, even before its end date", () => {
     showAsAdmin({}, { ...cycle, parCycleStatus: "CLOSED" } as ParCycle);
     expect(screen.queryByRole("button", { name: "edit" })).not.toBeInTheDocument();
